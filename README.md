@@ -179,14 +179,21 @@ parsed, _ := parser.ParseV4Public(pk, signed, nil)
 
 ---
 
-## Experimental Post-Quantum Prototype (`x/pqc`)
+## Experimental Post-Quantum Suite (`x/pqc`)
 
 > **WARNING: `x/pqc` IS EXPERIMENTAL — DO NOT USE IN PRODUCTION.**
-> Token headers (`xpqc.mldsa44.public.`, `xpqc.mldsa65.public.`, `xpqc.mldsa87.public.`) are non-standard prototypes validating that the root `Token` and `Parser` interfaces extend cleanly to FIPS 204 ML-DSA (`crypto/mldsa` on Go 1.27+) without breaking the stable API.
+> All subpackages under `x/pqc/` require Go 1.27+ (`//go:build go1.27`) and validate that `paseto.Token` and `paseto.Parser` extend seamlessly to post-quantum and hybrid cryptography without altering the stable v4 API:
+>
+> - [`x/pqc/v5`](x/pqc/v5): Draft PASETO v5 (`v5.local` AES-256-CTR + HMAC-SHA384, `v5.public` ML-DSA-87)
+> - [`x/pqc/v6`](x/pqc/v6): Draft PASETO v6 (`v6.local` XChaCha20 + BLAKE2b, `v6.public` ML-DSA-44)
+> - [`x/pqc/hybrid`](x/pqc/hybrid): Composite **Ed25519 + ML-DSA-65** signatures (both must verify)
+> - [`x/pqc/seal`](x/pqc/seal): PQ & hybrid key sealing via `crypto/hpke` (`ML-KEM-768+X25519`, `ML-KEM-1024`)
+
+See [`x/pqc/README.md`](x/pqc/README.md) for quickstarts and measured benchmarks.
 
 ```go
 // Requires Go 1.27+ (//go:build go1.27)
-sk, _ := pqc.GenerateKey(mldsa.MLDSA44())
+sk, _ := hybrid.GenerateKey() // or v5.NewAsymmetricSecretKey(), v6.NewAsymmetricSecretKey()
 pk := sk.Public()
 
 signed, _ := tok.SignWith(sk, implicit)

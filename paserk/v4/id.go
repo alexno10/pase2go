@@ -1,0 +1,127 @@
+package paserk
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/alexno10/paseto/internal/encoding"
+	"github.com/alexno10/paseto/internal/errs"
+	v4 "github.com/alexno10/paseto/v4"
+	"golang.org/x/crypto/blake2b"
+)
+
+// PASERK v4 key identifier headers.
+const (
+	LIDHeader = "k4.lid."
+	PIDHeader = "k4.pid."
+	SIDHeader = "k4.sid."
+)
+
+const idDigestSize = 33 // 264 bits -> 44 base64url chars
+
+// LocalID computes the k4.lid identifier for key.
+func LocalID(key v4.SymmetricKey) (string, error) {
+	serialized, err := EncodeLocal(key)
+	if err != nil {
+		return "", err
+	}
+	return computeID(LIDHeader, serialized)
+}
+
+// PublicID computes the k4.pid identifier for key.
+func PublicID(key v4.PublicKey) (string, error) {
+	serialized, err := EncodePublic(key)
+	if err != nil {
+		return "", err
+	}
+	return computeID(PIDHeader, serialized)
+}
+
+// SecretID computes the k4.sid identifier for key.
+func SecretID(key v4.SecretKey) (string, error) {
+	serialized, err := EncodeSecret(key)
+	if err != nil {
+		return "", err
+	}
+	return computeID(SIDHeader, serialized)
+}
+
+// LocalIDFromPASERK computes the k4.lid identifier for an encoded local-purpose
+// PASERK string (k4.local, k4.local-wrap.pie, k4.local-pw, or k4.seal).
+func LocalIDFromPASERK(s string) (string, error) {
+	switch {
+	case strings.HasPrefix(s, LocalHeader):
+		if err := validateEncodedLen(s, LocalHeader, v4.SymmetricKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, LocalWrapPIEHeader):
+		if err := validateEncodedLen(s, LocalWrapPIEHeader, pieOverhead+v4.SymmetricKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, LocalPWHeader):
+		if err := validateEncodedLen(s, LocalPWHeader, pwOverhead+v4.SymmetricKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, SealHeader):
+		if err := validateEncodedLen(s, SealHeader, sealPayloadSize); err != nil {
+			return "", err
+		}
+	default:
+		return "", errs.ErrInvalidHeader
+	}
+	return computeID(LIDHeader, s)
+}
+
+// PublicIDFromPASERK computes the k4.pid identifier for an encoded k4.public string.
+func PublicIDFromPASERK(s string) (string, error) {
+	if !strings.HasPrefix(s, PublicHeader) {
+		return "", errs.ErrInvalidHeader
+	}
+	if err := validateEncodedLen(s, PublicHeader, v4.PublicKeySize); err != nil {
+		return "", err
+	}
+	return computeID(PIDHeader, s)
+}
+
+// SecretIDFromPASERK computes the k4.sid identifier for an encoded secret-purpose
+// PASERK string (k4.secret, k4.secret-wrap.pie, or k4.secret-pw).
+func SecretIDFromPASERK(s string) (string, error) {
+	switch {
+	case strings.HasPrefix(s, SecretHeader):
+		if err := validateEncodedLen(s, SecretHeader, v4.SecretKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, SecretWrapPIEHeader):
+		if err := validateEncodedLen(s, SecretWrapPIEHeader, pieOverhead+v4.SecretKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, SecretPWHeader):
+		if err := validateEncodedLen(s, SecretPWHeader, pwOverhead+v4.SecretKeySize); err != nil {
+			return "", err
+		}
+	default:
+		return "", errs.ErrInvalidHeader
+	}
+	return computeID(SIDHeader, s)
+}
+
+func validateEncodedLen(s, header string, wantLen int) error {
+	raw, err := decodeWithHeader(s, header, wantLen)
+	if err != nil {
+		return err
+	}
+	encoding.ZeroBytes(raw)
+	return nil
+}
+
+func computeID(idHeader, paserkString string) (string, error) {
+	h, err := blake2b.New(idDigestSize, nil)
+	if err != nil {
+		return "", fmt.Errorf("paserk: blake2b init: %w", err)
+	}
+	_, _ = h.Write([]byte(idHeader))
+	_, _ = h.Write([]byte(paserkString))
+	var digest [idDigestSize]byte
+	h.Sum(digest[:0])
+	return idHeader + encoding.Encode(digest[:]), nil
+}

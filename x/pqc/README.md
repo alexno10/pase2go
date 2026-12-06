@@ -27,12 +27,12 @@ import (
 	"log"
 	"time"
 
-	"github.com/alexno10/paseto"
-	v5 "github.com/alexno10/paseto/x/pqc/v5"
+	"github.com/alexno10/pase2go"
+	v5 "github.com/alexno10/pase2go/x/pqc/v5"
 )
 
 func main() {
-	tok := paseto.NewToken()
+	tok := pase2go.NewToken()
 	tok.SetIssuer("pqc.auth")
 	tok.SetSubject("user-42")
 	tok.SetExpiration(time.Now().Add(15 * time.Minute))
@@ -48,7 +48,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	parsed, err := paseto.NewParser().ParsePublic(sk.Public(), signed, []byte("ctx"))
+	parsed, err := pase2go.NewParser().ParsePublic(sk.Public(), signed, []byte("ctx"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -67,7 +67,7 @@ if err != nil {
 defer sk.Clear()
 
 signed, _ := tok.SignWith(sk, nil)
-parsed, err := paseto.NewParser().ParsePublic(sk.Public(), signed, nil)
+parsed, err := pase2go.NewParser().ParsePublic(sk.Public(), signed, nil)
 ```
 
 ### 3. Hybrid Signatures (`Ed25519 + ML-DSA-65`)
@@ -82,7 +82,7 @@ if err != nil {
 defer sk.Clear()
 
 signed, _ := tok.SignWith(sk, []byte("ctx"))
-parsed, err := paseto.NewParser().ParsePublic(sk.Public(), signed, []byte("ctx"))
+parsed, err := pase2go.NewParser().ParsePublic(sk.Public(), signed, []byte("ctx"))
 ```
 
 ### 4. Post-Quantum / Hybrid Key Sealing (`x/pqc/seal`)

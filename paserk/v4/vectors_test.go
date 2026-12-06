@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	v4 "github.com/alexno10/paseto/v4"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func loadVectorFile[T any](t *testing.T, name string) []T {

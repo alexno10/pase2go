@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"math/bits"
 
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	v4 "github.com/alexno10/paseto/v4"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 const mask51 = uint64((1 << 51) - 1)

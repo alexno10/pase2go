@@ -7,9 +7,9 @@ import (
 	"crypto/rand"
 	"fmt"
 
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	"github.com/alexno10/paseto/internal/pae"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/pae"
 )
 
 // PublicHeader is the draft PASETO v6.public token header prefix.

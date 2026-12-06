@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	v4 "github.com/alexno10/paseto/v4"
-	v5 "github.com/alexno10/paseto/x/pqc/v5"
-	v6 "github.com/alexno10/paseto/x/pqc/v6"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	v4 "github.com/alexno10/pase2go/v4"
+	v5 "github.com/alexno10/pase2go/x/pqc/v5"
+	v6 "github.com/alexno10/pase2go/x/pqc/v6"
 )
 
 func TestSealSuitesAndTypedKeys(t *testing.T) {

@@ -1,10 +1,10 @@
-package paseto
+package pase2go
 
 import (
 	"testing"
 	"time"
 
-	v4 "github.com/alexno10/paseto/v4"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func fuzzSymKey() v4.SymmetricKey {

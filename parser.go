@@ -1,10 +1,10 @@
-package paseto
+package pase2go
 
 import (
 	"fmt"
 	"time"
 
-	v4 "github.com/alexno10/paseto/v4"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 // Rule validates a parsed Token and returns a non-nil error if validation fails.

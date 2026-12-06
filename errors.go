@@ -1,12 +1,12 @@
-package paseto
+package pase2go
 
 import (
 	"fmt"
 
-	"github.com/alexno10/paseto/internal/errs"
+	"github.com/alexno10/pase2go/internal/errs"
 )
 
-// Sentinel errors returned by paseto, v4, and paserk/v4 operations.
+// Sentinel errors returned by pase2go, v4, paserk/v4, and x/pqc operations.
 var (
 	ErrInvalidToken     = errs.ErrInvalidToken
 	ErrInvalidHeader    = errs.ErrInvalidHeader
@@ -34,11 +34,11 @@ func (e *RuleError) Error() string {
 	}
 	switch {
 	case e.Rule != "" && e.Reason != "":
-		return fmt.Sprintf("paseto: rule %s failed: %s", e.Rule, e.Reason)
+		return fmt.Sprintf("pase2go: rule %s failed: %s", e.Rule, e.Reason)
 	case e.Reason != "":
-		return fmt.Sprintf("paseto: rule failed: %s", e.Reason)
+		return fmt.Sprintf("pase2go: rule failed: %s", e.Reason)
 	case e.Rule != "":
-		return fmt.Sprintf("paseto: rule %s failed", e.Rule)
+		return fmt.Sprintf("pase2go: rule %s failed", e.Rule)
 	default:
 		return ErrRuleFailed.Error()
 	}
@@ -70,9 +70,9 @@ func (e *TokenError) Error() string {
 		return e.Err.Error()
 	}
 	if e.Err == nil {
-		return fmt.Sprintf("paseto: %s failed", e.Op)
+		return fmt.Sprintf("pase2go: %s failed", e.Op)
 	}
-	return fmt.Sprintf("paseto: %s: %v", e.Op, e.Err)
+	return fmt.Sprintf("pase2go: %s: %v", e.Op, e.Err)
 }
 
 // Unwrap returns the underlying error.

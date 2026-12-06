@@ -1,18 +1,18 @@
-package paseto_test
+package pase2go_test
 
 import (
 	"errors"
 	"testing"
 	"time"
 
-	"github.com/alexno10/paseto"
-	v4 "github.com/alexno10/paseto/v4"
+	"github.com/alexno10/pase2go"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func TestV4EndToEndTokenAndParser(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
-	tok := paseto.NewToken()
+	tok := pase2go.NewToken()
 	tok.SetIssuer("auth.svc")
 	tok.SetAudience("orders.api")
 	tok.SetSubject("user-99")
@@ -32,13 +32,13 @@ func TestV4EndToEndTokenAndParser(t *testing.T) {
 		t.Fatalf("V4Encrypt error = %v", err)
 	}
 
-	parser := paseto.NewParser(
-		paseto.WithRules(
-			paseto.IssuedBy("auth.svc"),
-			paseto.ForAudience("orders.api"),
-			paseto.Subject("user-99"),
-			paseto.IdentifiedBy("tok-001"),
-			paseto.ValidAt(now),
+	parser := pase2go.NewParser(
+		pase2go.WithRules(
+			pase2go.IssuedBy("auth.svc"),
+			pase2go.ForAudience("orders.api"),
+			pase2go.Subject("user-99"),
+			pase2go.IdentifiedBy("tok-001"),
+			pase2go.ValidAt(now),
 		),
 	)
 
@@ -74,16 +74,16 @@ func TestV4EndToEndTokenAndParser(t *testing.T) {
 	}
 
 	// Expired token rejected by default parser
-	expiredTok := paseto.NewToken()
+	expiredTok := pase2go.NewToken()
 	expiredTok.SetExpiration(now.Add(-time.Hour))
 	expiredStr, err := expiredTok.V4Encrypt(symKey, nil)
 	if err != nil {
 		t.Fatalf("V4Encrypt expired: %v", err)
 	}
-	if _, err := paseto.NewParser().ParseV4Local(symKey, expiredStr, nil); !errors.Is(err, paseto.ErrTokenExpired) {
+	if _, err := pase2go.NewParser().ParseV4Local(symKey, expiredStr, nil); !errors.Is(err, pase2go.ErrTokenExpired) {
 		t.Fatalf("expected ErrTokenExpired, got %v", err)
 	}
-	if _, err := paseto.NewParserWithoutExpiryCheck().ParseV4Local(symKey, expiredStr, nil); err != nil {
+	if _, err := pase2go.NewParserWithoutExpiryCheck().ParseV4Local(symKey, expiredStr, nil); err != nil {
 		t.Fatalf("NewParserWithoutExpiryCheck unexpected error: %v", err)
 	}
 }

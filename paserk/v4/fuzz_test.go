@@ -3,7 +3,7 @@ package paserk
 import (
 	"testing"
 
-	v4 "github.com/alexno10/paseto/v4"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func FuzzPASERKDecode(f *testing.F) {

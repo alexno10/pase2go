@@ -1,6 +1,6 @@
-// Package paseto provides a pure-Go, version-agnostic PASETO token and parser
-// engine along with PASETO v4 and PASERK v4 implementations.
-package paseto
+// Package pase2go provides a modern, pure-Go, version-agnostic implementation
+// of Platform-Agnostic Security Tokens (PASETO).
+package pase2go
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"time"
 
-	v4 "github.com/alexno10/paseto/v4"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 // Registered claim keys defined by the PASETO specification.
@@ -195,18 +195,18 @@ func (t *Token) Set(key string, val any) {
 // Get decodes the claim stored under key into dst (which must be a non-nil pointer).
 func (t Token) Get(key string, dst any) error {
 	if dst == nil {
-		return errors.New("paseto: dst must be a non-nil pointer")
+		return errors.New("pase2go: dst must be a non-nil pointer")
 	}
 	rv := reflect.ValueOf(dst)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
-		return errors.New("paseto: dst must be a non-nil pointer")
+		return errors.New("pase2go: dst must be a non-nil pointer")
 	}
 	if t.claims == nil {
-		return fmt.Errorf("paseto: claim %q not found", key)
+		return fmt.Errorf("pase2go: claim %q not found", key)
 	}
 	val, ok := t.claims[key]
 	if !ok {
-		return fmt.Errorf("paseto: claim %q not found", key)
+		return fmt.Errorf("pase2go: claim %q not found", key)
 	}
 	if val != nil && reflect.TypeOf(val).AssignableTo(rv.Elem().Type()) {
 		rv.Elem().Set(reflect.ValueOf(val))
@@ -216,10 +216,10 @@ func (t Token) Get(key string, dst any) error {
 	codec := t.activeCodec()
 	raw, err := codec.Marshal(val)
 	if err != nil {
-		return fmt.Errorf("paseto: marshal claim %q: %w", key, err)
+		return fmt.Errorf("pase2go: marshal claim %q: %w", key, err)
 	}
 	if err := codec.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("paseto: decode claim %q: %w", key, err)
+		return fmt.Errorf("pase2go: decode claim %q: %w", key, err)
 	}
 	return nil
 }
@@ -232,15 +232,15 @@ func (t *Token) SetString(key, val string) {
 // GetString retrieves a string claim.
 func (t Token) GetString(key string) (string, error) {
 	if t.claims == nil {
-		return "", fmt.Errorf("paseto: claim %q not found", key)
+		return "", fmt.Errorf("pase2go: claim %q not found", key)
 	}
 	val, ok := t.claims[key]
 	if !ok {
-		return "", fmt.Errorf("paseto: claim %q not found", key)
+		return "", fmt.Errorf("pase2go: claim %q not found", key)
 	}
 	s, ok := val.(string)
 	if !ok {
-		return "", fmt.Errorf("paseto: claim %q is not a string", key)
+		return "", fmt.Errorf("pase2go: claim %q is not a string", key)
 	}
 	return s, nil
 }
@@ -253,22 +253,22 @@ func (t *Token) SetTime(key string, val time.Time) {
 // GetTime parses an RFC 3339 timestamp claim (supporting optional fractional seconds).
 func (t Token) GetTime(key string) (time.Time, error) {
 	if t.claims == nil {
-		return time.Time{}, fmt.Errorf("paseto: claim %q not found", key)
+		return time.Time{}, fmt.Errorf("pase2go: claim %q not found", key)
 	}
 	val, ok := t.claims[key]
 	if !ok {
-		return time.Time{}, fmt.Errorf("paseto: claim %q not found", key)
+		return time.Time{}, fmt.Errorf("pase2go: claim %q not found", key)
 	}
 	if tm, isTime := val.(time.Time); isTime {
 		return tm, nil
 	}
 	s, ok := val.(string)
 	if !ok {
-		return time.Time{}, fmt.Errorf("paseto: claim %q is not an RFC3339 string", key)
+		return time.Time{}, fmt.Errorf("pase2go: claim %q is not an RFC3339 string", key)
 	}
 	tm, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("paseto: invalid RFC3339 time for claim %q: %w", key, err)
+		return time.Time{}, fmt.Errorf("pase2go: invalid RFC3339 time for claim %q: %w", key, err)
 	}
 	return tm, nil
 }

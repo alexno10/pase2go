@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
 )
 
 const (

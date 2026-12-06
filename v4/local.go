@@ -4,9 +4,9 @@ import (
 	"crypto/rand"
 	"fmt"
 
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	"github.com/alexno10/paseto/internal/pae"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/pae"
 	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/chacha20"
 )

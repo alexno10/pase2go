@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexno10/paseto/internal/errs"
+	"github.com/alexno10/pase2go/internal/errs"
 )
 
 func TestKeyLifecycleAndValidation(t *testing.T) {

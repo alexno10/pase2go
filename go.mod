@@ -1,4 +1,4 @@
-module github.com/alexno10/paseto
+module github.com/alexno10/pase2go
 
 go 1.26.0
 

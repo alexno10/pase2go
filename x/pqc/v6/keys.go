@@ -15,9 +15,9 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/alexno10/paseto"
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
+	"github.com/alexno10/pase2go"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
 	"golang.org/x/crypto/blake2b"
 )
 
@@ -46,10 +46,10 @@ const (
 const idDigestSize = 33 // 264 bits -> 44 Base64url chars
 
 var (
-	_ paseto.LocalEncryptor = SymmetricKey{}
-	_ paseto.LocalDecryptor = SymmetricKey{}
-	_ paseto.PublicSigner   = SecretKey{}
-	_ paseto.PublicVerifier = PublicKey{}
+	_ pase2go.LocalEncryptor = SymmetricKey{}
+	_ pase2go.LocalDecryptor = SymmetricKey{}
+	_ pase2go.PublicSigner   = SecretKey{}
+	_ pase2go.PublicVerifier = PublicKey{}
 )
 
 // SymmetricKey represents a 256-bit key intended strictly for v6.local tokens.

@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexno10/paseto"
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	"github.com/alexno10/paseto/internal/pae"
-	v4 "github.com/alexno10/paseto/v4"
+	"github.com/alexno10/pase2go"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/pae"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func TestAES256CTRCounterWrapBoundaries(t *testing.T) {
@@ -74,7 +74,7 @@ func TestAES256CTRCounterWrapBoundaries(t *testing.T) {
 func TestV5LocalAndPublicWithRootParser(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
-	tok := paseto.NewToken()
+	tok := pase2go.NewToken()
 	tok.SetIssuer("pqc.v5.issuer")
 	tok.SetAudience("v5.api")
 	tok.SetSubject("user-v5")
@@ -93,11 +93,11 @@ func TestV5LocalAndPublicWithRootParser(t *testing.T) {
 		t.Fatalf("unexpected v5.local header: %q", localStr)
 	}
 
-	parser := paseto.NewParser(
-		paseto.WithRules(
-			paseto.IssuedBy("pqc.v5.issuer"),
-			paseto.ForAudience("v5.api"),
-			paseto.Subject("user-v5"),
+	parser := pase2go.NewParser(
+		pase2go.WithRules(
+			pase2go.IssuedBy("pqc.v5.issuer"),
+			pase2go.ForAudience("v5.api"),
+			pase2go.Subject("user-v5"),
 		),
 	)
 	parsedLocal, err := parser.ParseLocal(sym, localStr, implicit)

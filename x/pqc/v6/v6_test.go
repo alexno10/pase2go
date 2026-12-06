@@ -9,18 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexno10/paseto"
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	"github.com/alexno10/paseto/internal/pae"
-	v4 "github.com/alexno10/paseto/v4"
-	v5 "github.com/alexno10/paseto/x/pqc/v5"
+	"github.com/alexno10/pase2go"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/pae"
+	v4 "github.com/alexno10/pase2go/v4"
+	v5 "github.com/alexno10/pase2go/x/pqc/v5"
 )
 
 func TestV6LocalAndPublicWithRootParser(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
-	tok := paseto.NewToken()
+	tok := pase2go.NewToken()
 	tok.SetIssuer("pqc.v6.issuer")
 	tok.SetAudience("v6.api")
 	tok.SetSubject("user-v6")
@@ -39,11 +39,11 @@ func TestV6LocalAndPublicWithRootParser(t *testing.T) {
 		t.Fatalf("unexpected v6.local header: %q", localStr)
 	}
 
-	parser := paseto.NewParser(
-		paseto.WithRules(
-			paseto.IssuedBy("pqc.v6.issuer"),
-			paseto.ForAudience("v6.api"),
-			paseto.Subject("user-v6"),
+	parser := pase2go.NewParser(
+		pase2go.WithRules(
+			pase2go.IssuedBy("pqc.v6.issuer"),
+			pase2go.ForAudience("v6.api"),
+			pase2go.Subject("user-v6"),
 		),
 	)
 	parsedLocal, err := parser.ParseLocal(sym, localStr, implicit)

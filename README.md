@@ -1,44 +1,54 @@
-# Pure Go PASETO — v4, PASERK & Post-Quantum
+# pase2go
 
-[![CI](https://github.com/alexno10/paseto/actions/workflows/ci.yml/badge.svg)](https://github.com/alexno10/paseto/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/alexno10/paseto.svg)](https://pkg.go.dev/github.com/alexno10/paseto)
+**Modern Platform-Agnostic Security Tokens implementation in Go.**
+
+[![CI](https://github.com/alexno10/pase2go/actions/workflows/ci.yml/badge.svg)](https://github.com/alexno10/pase2go/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/alexno10/pase2go.svg)](https://pkg.go.dev/github.com/alexno10/pase2go)
+[![GitHub Release](https://img.shields.io/github/v/release/alexno10/pase2go)](https://github.com/alexno10/pase2go/releases/tag/v1.0.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A **100% Pure Go** (zero-CGO), idiomatic, high-performance **PASETO & PASERK** library built around a version-agnostic token/parser core:
-- **Production Core (`v4`, `paserk/v4`):** Complete, vector-verified **PASETO v4** and **PASERK v4** (`k4.*`).
-- **Post-Quantum & Hybrid Suite (`x/pqc`):** Experimental **PASETO v5/v6 drafts** (`ML-DSA-87`, `ML-DSA-44`), composite **Ed25519 + ML-DSA-65** hybrid signatures, and **ML-KEM / HPKE** symmetric key sealing using Go 1.27's standard library (`crypto/mldsa`, `crypto/mlkem`, `crypto/hpke`).
+`pase2go` is a **100% Pure Go** (zero-CGO), idiomatic, high-performance **PASETO & PASERK** library built around a version-agnostic token and parser core:
+
+- **Production Core (`v1.0.0`):** Complete, specification-compliant **PASETO v4** (`v4.local`, `v4.public`) and **PASERK v4** (`k4.*`).
+- **Post-Quantum & Hybrid Suite (`x/pqc`):** Experimental **PASETO v5/v6 drafts** (`ML-DSA-87`, `ML-DSA-44`), composite **Ed25519 + ML-DSA-65** signatures, and **ML-KEM / HPKE** symmetric key sealing using Go 1.27's standard library (`crypto/mldsa`, `crypto/mlkem`, `crypto/hpke`).
+
+---
 
 ## Packages & Stability
 
-| Package | Scope | Status | Min Go |
+| Import Path | Scope | Stability | Min Go |
 |---|---|---|---|
-| `github.com/alexno10/paseto` | Version-agnostic `Token`, `Parser`, `Codec`, validation `Rule`s | Stable (`v0.x`) | `1.26+` |
-| `github.com/alexno10/paseto/v4` | `v4.local` (XChaCha20 + BLAKE2b) & `v4.public` (Ed25519) | Stable (`v0.x`) | `1.26+` |
-| `github.com/alexno10/paseto/paserk/v4` | Full PASERK v4 (`local`/`public`/`secret`, `lid`/`pid`/`sid`, `pie`, `pw`, `seal`) | Stable (`v0.x`) | `1.26+` |
-| `github.com/alexno10/paseto/x/pqc/v5` | Draft PASETO v5 (`v5.local` AES-256-CTR+HMAC-SHA384, `v5.public` ML-DSA-87) | Experimental | `1.27+` |
-| `github.com/alexno10/paseto/x/pqc/v6` | Draft PASETO v6 (`v6.local` XChaCha20+BLAKE2b, `v6.public` ML-DSA-44) | Experimental | `1.27+` |
-| `github.com/alexno10/paseto/x/pqc/hybrid` | Composite **Ed25519 + ML-DSA-65** signatures (defense-in-depth) | Experimental | `1.27+` |
-| `github.com/alexno10/paseto/x/pqc/seal` | RFC 9180 HPKE key sealing (`X25519+ML-KEM-768`, `ML-KEM-1024`) | Experimental | `1.27+` |
+| `github.com/alexno10/pase2go` | Version-agnostic `Token`, `Parser`, `Codec`, validation `Rule`s | **Stable (`v1.x`)** | `1.26+` |
+| `github.com/alexno10/pase2go/v4` | `v4.local` (XChaCha20 + BLAKE2b) & `v4.public` (Ed25519) | **Stable (`v1.x`)** | `1.26+` |
+| `github.com/alexno10/pase2go/paserk/v4` | Full PASERK v4 (`local`/`public`/`secret`, `lid`/`pid`/`sid`, `pie`, `pw`, `seal`) | **Stable (`v1.x`)** | `1.26+` |
+| `github.com/alexno10/pase2go/x/pqc/v5` | Draft PASETO v5 (`v5.local` AES-256-CTR+HMAC-SHA384, `v5.public` ML-DSA-87) | Experimental | `1.27+` |
+| `github.com/alexno10/pase2go/x/pqc/v6` | Draft PASETO v6 (`v6.local` XChaCha20+BLAKE2b, `v6.public` ML-DSA-44) | Experimental | `1.27+` |
+| `github.com/alexno10/pase2go/x/pqc/hybrid` | Composite **Ed25519 + ML-DSA-65** signatures (defense-in-depth) | Experimental | `1.27+` |
+| `github.com/alexno10/pase2go/x/pqc/seal` | RFC 9180 HPKE key sealing (`X25519+ML-KEM-768`, `ML-KEM-1024`) | Experimental | `1.27+` |
 
-## Features & Security Properties
+---
 
-- **Pure Go / Zero CGO:** Built exclusively on the Go standard library and `golang.org/x/crypto`.
-- **Clean Modern Scope:** Implements **PASETO v4** + **PASERK v4** as the production baseline alongside the **`x/pqc`** post-quantum/hybrid suite; legacy versions (`v1`–`v3`) are intentionally excluded to minimize attack surface.
+## Key Features & Security Guarantees
+
+- **100% Pure Go / Zero CGO:** Relies strictly on the Go standard library and `golang.org/x/crypto`.
+- **Clean Modern Scope:** Production-ready **PASETO v4** + **PASERK v4** alongside the **`x/pqc`** post-quantum/hybrid suite; legacy versions (`v1`–`v3`) are excluded to keep the attack surface minimal.
 - **Strict Base64url:** Uses `base64.RawURLEncoding.Strict()` and rejects padding (`=`), non-canonical trailing bits, and whitespace (including `\r` and `\n`).
-- **Constant-Time Verification:** All MAC/tag comparisons use `crypto/subtle.ConstantTimeCompare` and verify authentication tags **before** decrypting ciphertexts.
-- **Constant-Time Ed25519 → X25519 Map:** `k4.seal` converts Ed25519 keys to X25519 using constant-time 5×51-bit $\mathbb{F}_{2^{255}-19}$ field arithmetic with full canonical and curve-membership validation.
-- **Memory Hygiene:** Sensitive key types expose `.Clear()` to zero underlying buffers, and internal temporary key/nonce arrays are wiped after use.
-- **Official Vector Compliance:** Verified against 100% of official `paseto-standard/test-vectors` for `v4.json` and all 11 `PASERK/k4.*.json` suites.
-- **Post-Quantum & Hybrid Ready:** `Token` and `Parser` operate over `Codec`, `LocalEncryptor`, `LocalDecryptor`, `PublicSigner`, and `PublicVerifier` interfaces, allowing seamless switching between `v4`, `v5`, `v6`, and `hybrid`.
+- **Constant-Time Verification:** All MAC and tag checks use `crypto/subtle.ConstantTimeCompare` and authenticate ciphertexts **before** decrypting.
+- **Constant-Time Ed25519 → X25519 Conversion:** `k4.seal` performs birational curve mapping in constant-time 5×51-bit $\mathbb{F}_{2^{255}-19}$ arithmetic with canonical and on-curve validation.
+- **Memory Hygiene:** Sensitive key types expose `.Clear()` to wipe backing key bytes, and temporary internal key/nonce slices are cleared after use.
+- **Official Vector Compliance:** Verified against 100% of official `paseto-standard/test-vectors` (`v4.json` and all 11 `PASERK/k4.*.json` suites).
+- **Extensible Abstractions:** `Token` and `Parser` operate over `Codec`, `LocalEncryptor`, `LocalDecryptor`, `PublicSigner`, and `PublicVerifier` interfaces.
+
+---
 
 ## Installation
 
 ```bash
-go get github.com/alexno10/paseto@v0.2.0
+go get github.com/alexno10/pase2go@v1.0.0
 ```
 
-- **Go 1.26+** for the production core (`paseto`, `v4`, `paserk/v4`).
-- **Go 1.27+** to build and use the experimental `x/pqc/...` packages backed by stdlib `crypto/mldsa`, `crypto/mlkem`, and `crypto/hpke`.
+- **Go 1.26+** for the stable core (`pase2go`, `v4`, `paserk/v4`).
+- **Go 1.27+** to build and test the experimental `x/pqc/...` packages backed by stdlib `crypto/mldsa`, `crypto/mlkem`, and `crypto/hpke`.
 
 ---
 
@@ -54,15 +64,15 @@ import (
 	"log"
 	"time"
 
-	"github.com/alexno10/paseto"
-	v4 "github.com/alexno10/paseto/v4"
+	"github.com/alexno10/pase2go"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func main() {
 	key := v4.NewSymmetricKey()
 	defer key.Clear()
 
-	tok := paseto.NewToken()
+	tok := pase2go.NewToken()
 	tok.SetIssuer("auth.example.com")
 	tok.SetSubject("user-42")
 	tok.SetAudience("api.example.com")
@@ -77,12 +87,12 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// NewParser() automatically enforces NotExpired() alongside custom rules.
-	parser := paseto.NewParser(
-		paseto.WithRules(
-			paseto.IssuedBy("auth.example.com"),
-			paseto.ForAudience("api.example.com"),
-			paseto.ValidAt(time.Now(), 30*time.Second),
+	// NewParser() enforces NotExpired() by default alongside custom rules.
+	parser := pase2go.NewParser(
+		pase2go.WithRules(
+			pase2go.IssuedBy("auth.example.com"),
+			pase2go.ForAudience("api.example.com"),
+			pase2go.ValidAt(time.Now(), 30*time.Second),
 		),
 	)
 
@@ -104,7 +114,7 @@ sk := v4.NewAsymmetricSecretKey()
 defer sk.Clear()
 pk := sk.Public()
 
-tok := paseto.NewToken()
+tok := pase2go.NewToken()
 tok.SetSubject("service-a")
 tok.SetExpiration(time.Now().Add(time.Hour))
 
@@ -113,11 +123,11 @@ if err != nil {
 	log.Fatal(err)
 }
 
-// Export and re-import Ed25519 keys via PEM (PKCS#8 / PKIX)
+// Export and reload Ed25519 keys via PEM (PKCS#8 / PKIX)
 pkPEM, _ := pk.ExportPEM()
 pkReloaded, _ := v4.PublicKeyFromPEM(pkPEM)
 
-parsed, err := paseto.NewParser().ParseV4Public(pkReloaded, signed, nil)
+parsed, err := pase2go.NewParser().ParseV4Public(pkReloaded, signed, nil)
 if err != nil {
 	log.Fatal(err)
 }
@@ -134,8 +144,8 @@ import (
 	"fmt"
 	"log"
 
-	paserk "github.com/alexno10/paseto/paserk/v4"
-	v4 "github.com/alexno10/paseto/v4"
+	paserk "github.com/alexno10/pase2go/paserk/v4"
+	v4 "github.com/alexno10/pase2go/v4"
 )
 
 func main() {
@@ -149,7 +159,7 @@ func main() {
 	k4Public, _ := paserk.EncodePublic(pk)
 	k4Secret, _ := paserk.EncodeSecret(sk)
 
-	// Key Identifiers (k4.lid, k4.pid, k4.sid)
+	// Key identifiers (k4.lid, k4.pid, k4.sid)
 	lid, _ := paserk.LocalID(sym)
 	pid, _ := paserk.PublicID(pk)
 	sid, _ := paserk.SecretID(sk)
@@ -180,15 +190,15 @@ func main() {
 
 ### 4. Custom `Codec` Injection
 
-Implement `paseto.Codec` (`Marshal(any) ([]byte, error)` and `Unmarshal([]byte, any) error`) to serialize payloads in CBOR, MessagePack, or any custom format:
+Implement `pase2go.Codec` (`Marshal(any) ([]byte, error)` and `Unmarshal([]byte, any) error`) to serialize payloads in CBOR, MessagePack, or any custom encoding:
 
 ```go
-tok := paseto.NewToken(paseto.WithTokenCodec(myCodec))
+tok := pase2go.NewToken(pase2go.WithTokenCodec(myCodec))
 tok.Set("sub", "user-1")
 tok.SetExpiration(time.Now().Add(time.Minute))
 
 signed, _ := tok.V4Sign(sk, nil)
-parser := paseto.NewParser(paseto.WithCodec(myCodec))
+parser := pase2go.NewParser(pase2go.WithCodec(myCodec))
 parsed, _ := parser.ParseV4Public(pk, signed, nil)
 ```
 
@@ -206,7 +216,7 @@ parsed, _ := parser.ParseV4Public(pk, signed, nil)
   defer sk.Clear()
 
   signed, _ := tok.SignWith(sk, implicit)
-  parsed, _ := paseto.NewParser().ParsePublic(sk.Public(), signed, implicit)
+  parsed, _ := pase2go.NewParser().ParsePublic(sk.Public(), signed, implicit)
   ```
 - **Hybrid Signatures ([`x/pqc/hybrid`](x/pqc/hybrid)) — `Ed25519 + ML-DSA-65`:**
   ```go
@@ -215,7 +225,7 @@ parsed, _ := parser.ParseV4Public(pk, signed, nil)
   defer sk.Clear()
 
   signed, _ := tok.SignWith(sk, implicit)
-  parsed, _ := paseto.NewParser().ParsePublic(sk.Public(), signed, implicit)
+  parsed, _ := pase2go.NewParser().ParsePublic(sk.Public(), signed, implicit)
   ```
 - **PQ & Hybrid Key Sealing ([`x/pqc/seal`](x/pqc/seal)) — `crypto/hpke`:**
   ```go
@@ -226,18 +236,24 @@ parsed, _ := parser.ParseV4Public(pk, signed, nil)
   unsealed, _ := seal.UnsealV4(sealed, recipientSK)
   ```
 
-See [`x/pqc/README.md`](x/pqc/README.md) for full details and comparative token-size/latency benchmarks across `v4`, `v5`, `v6`, `hybrid`, and `seal`.
+See [`x/pqc/README.md`](x/pqc/README.md) for quickstarts and full benchmark numbers across `v4`, `v5`, `v6`, `hybrid`, and `seal`.
 
 ---
 
-## Verification
+## Verification & Benchmarks
 
-- **Official Test Vectors:** All vectors in `v4/testdata/v4.json` and all 11 `paserk/v4/testdata/k4.*.json` suites pass under `go test -race ./...`.
+- **Official Test Vectors:** All vectors in [`v4/testdata/v4.json`](v4/testdata/v4.json) and all 11 [`paserk/v4/testdata`](paserk/v4/testdata) (`k4.*.json`) suites pass under `go test -race ./...`.
 - **CI Matrix:** GitHub Actions runs `go vet ./...` and `go test -race -count=1 ./...` across Go `1.26` and `1.27` (Linux + Windows).
 - **Fuzz Testing (9 targets, zero panics):**
   - Core: `FuzzParseV4Local`, `FuzzParseV4Public`, `FuzzPASERKDecode` (30s each).
   - Experimental `x/pqc`: `FuzzV5LocalDecrypt`, `FuzzV5PublicVerify`, `FuzzV6LocalDecrypt`, `FuzzV6PublicVerify`, `FuzzHybridVerify`, `FuzzSealUnseal` (15s each).
+- **Representative Throughput (Windows amd64, Go 1.27.4):**
+  - `v4.local`: ~1.6 µs encrypt / ~1.6 µs decrypt (`288 B` token)
+  - `v4.public` (Ed25519): ~17.2 µs sign (`1 alloc`) / ~37.8 µs verify (`289 B` token)
+  - `v6.public` (ML-DSA-44) / `hybrid` (Ed25519+ML-DSA-65) / `v5.public` (ML-DSA-87): `3,430 B` / `4,719 B` / `6,373 B`
 
-## License
+---
 
-This project is licensed under the [MIT License](LICENSE). See [SECURITY.md](SECURITY.md) for vulnerability reporting guidelines.
+## License & Security
+
+Licensed under the [MIT License](LICENSE). See [SECURITY.md](SECURITY.md) for private vulnerability reporting instructions.

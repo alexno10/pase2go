@@ -5,12 +5,12 @@ package pqc
 import (
 	"testing"
 
-	paserk "github.com/alexno10/paseto/paserk/v4"
-	v4 "github.com/alexno10/paseto/v4"
-	"github.com/alexno10/paseto/x/pqc/hybrid"
-	"github.com/alexno10/paseto/x/pqc/seal"
-	v5 "github.com/alexno10/paseto/x/pqc/v5"
-	v6 "github.com/alexno10/paseto/x/pqc/v6"
+	paserk "github.com/alexno10/pase2go/paserk/v4"
+	v4 "github.com/alexno10/pase2go/v4"
+	"github.com/alexno10/pase2go/x/pqc/hybrid"
+	"github.com/alexno10/pase2go/x/pqc/seal"
+	v5 "github.com/alexno10/pase2go/x/pqc/v5"
+	v6 "github.com/alexno10/pase2go/x/pqc/v6"
 )
 
 var (

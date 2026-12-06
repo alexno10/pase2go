@@ -1,4 +1,4 @@
-package paseto
+package pase2go
 
 import (
 	"bytes"

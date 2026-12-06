@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/alexno10/paseto/internal/errs"
+	"github.com/alexno10/pase2go/internal/errs"
 )
 
 func TestEncodeDecodeRoundTrip(t *testing.T) {

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexno10/paseto"
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	"github.com/alexno10/paseto/internal/pae"
+	"github.com/alexno10/pase2go"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/pae"
 )
 
 func TestHybridSignAndParseWithRootParser(t *testing.T) {
@@ -24,7 +24,7 @@ func TestHybridSignAndParseWithRootParser(t *testing.T) {
 	}
 	pk := sk.Public()
 
-	tok := paseto.NewToken()
+	tok := pase2go.NewToken()
 	tok.SetIssuer("hybrid.auth")
 	tok.SetSubject("alice")
 	tok.SetExpiration(time.Now().UTC().Add(time.Hour))
@@ -40,10 +40,10 @@ func TestHybridSignAndParseWithRootParser(t *testing.T) {
 		t.Fatalf("unexpected header: %q", signed)
 	}
 
-	parser := paseto.NewParser(
-		paseto.WithRules(
-			paseto.IssuedBy("hybrid.auth"),
-			paseto.Subject("alice"),
+	parser := pase2go.NewParser(
+		pase2go.WithRules(
+			pase2go.IssuedBy("hybrid.auth"),
+			pase2go.Subject("alice"),
 		),
 	)
 	parsed, err := parser.ParsePublic(pk, signed, implicit)

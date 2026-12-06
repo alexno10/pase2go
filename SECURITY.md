@@ -4,9 +4,9 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| `v0.x` / `main` | :white_check_mark: |
+| `v1.x` / `main` | :white_check_mark: |
 
-> **Note:** The experimental `x/pqc` subpackage is a non-production proof-of-concept and is **not** covered by production stability or security guarantees.
+> **Note:** Experimental subpackages under `x/pqc/...` are non-production implementations of draft/experimental specifications and are **not** covered by production stability or security guarantees.
 
 ## Reporting a Vulnerability
 
@@ -14,10 +14,10 @@ Please **do not** report cryptographic or security vulnerabilities through publi
 
 Instead, report vulnerabilities privately via GitHub Security Advisories:
 
-https://github.com/alexno10/paseto/security/advisories/new
+https://github.com/alexno10/pase2go/security/advisories/new
 
 When reporting an issue, please include:
-- A clear description of the vulnerability and affected package/version (`v4`, `paserk/v4`, or root `paseto`).
+- A clear description of the vulnerability and affected package (`pase2go`, `v4`, `paserk/v4`, or `x/pqc/...`).
 - Steps to reproduce or a minimal proof-of-concept test case.
 - Any relevant threat model or impact assessment.
 

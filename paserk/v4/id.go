@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/alexno10/paseto/internal/encoding"
-	"github.com/alexno10/paseto/internal/errs"
-	v4 "github.com/alexno10/paseto/v4"
+	"github.com/alexno10/pase2go/internal/encoding"
+	"github.com/alexno10/pase2go/internal/errs"
+	v4 "github.com/alexno10/pase2go/v4"
 	"golang.org/x/crypto/blake2b"
 )
 

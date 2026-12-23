@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"time"
@@ -32,6 +33,8 @@ type Codec interface {
 }
 
 // JSONCodec is the default Codec backed by encoding/json.
+// It uses json.Decoder.UseNumber to preserve full 64-bit integer precision
+// and rejects trailing non-whitespace tokens after the JSON object.
 type JSONCodec struct{}
 
 // Marshal encodes v as JSON.
@@ -39,9 +42,18 @@ func (JSONCodec) Marshal(v any) ([]byte, error) {
 	return json.Marshal(v)
 }
 
-// Unmarshal decodes JSON data into v.
+// Unmarshal decodes a single JSON value from data into v using UseNumber().
 func (JSONCodec) Unmarshal(data []byte, v any) error {
-	return json.Unmarshal(data, v)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("pase2go: trailing data after JSON payload")
+	}
+	return nil
 }
 
 // LocalEncryptor encrypts a token payload, optional footer, and optional
@@ -142,6 +154,40 @@ func (t Token) activeCodec() Codec {
 	return JSONCodec{}
 }
 
+// ensureWritable prepares t.claims for mutation, performing copy-on-write when t
+// still shares an unmutated parsed claims map so value copies cannot desynchronize
+// rawPayload from claims.
+func (t *Token) ensureWritable() {
+	if t.claims == nil {
+		t.claims = make(map[string]any)
+	} else if !t.dirty {
+		t.claims = maps.Clone(t.claims)
+	}
+	t.rawPayload = nil
+	t.dirty = true
+}
+
+// Clone returns an independent deep copy of the Token.
+func (t Token) Clone() Token {
+	codec := t.activeCodec()
+	if raw, err := t.RawPayload(); err == nil {
+		if cloned, err := NewTokenFromBytes(raw, t.footer, WithTokenCodec(codec)); err == nil {
+			cloned.dirty = t.dirty
+			if t.dirty {
+				cloned.rawPayload = nil
+			}
+			return *cloned
+		}
+	}
+	return Token{
+		claims:     maps.Clone(t.claims),
+		rawPayload: bytes.Clone(t.rawPayload),
+		footer:     bytes.Clone(t.footer),
+		codec:      codec,
+		dirty:      t.dirty,
+	}
+}
+
 // Footer returns a defensive copy of the token footer, or nil if empty.
 func (t Token) Footer() []byte {
 	if len(t.footer) == 0 {
@@ -157,6 +203,27 @@ func (t *Token) SetFooter(footer []byte) {
 		return
 	}
 	t.footer = bytes.Clone(footer)
+}
+
+// SetFooterJSON JSON-encodes v and stores it as the token footer.
+func (t *Token) SetFooterJSON(v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return &TokenError{Op: "encode footer", Err: err}
+	}
+	t.footer = raw
+	return nil
+}
+
+// FooterJSON JSON-decodes the token footer into dst using UseNumber().
+func (t Token) FooterJSON(dst any) error {
+	if len(t.footer) == 0 {
+		return &TokenError{Op: "decode footer", Err: ErrInvalidToken}
+	}
+	if err := (JSONCodec{}).Unmarshal(t.footer, dst); err != nil {
+		return &TokenError{Op: "decode footer", Err: fmt.Errorf("%w: %w", ErrInvalidToken, err)}
+	}
+	return nil
 }
 
 // RawPayload returns the serialized payload bytes for the token.
@@ -175,6 +242,26 @@ func (t Token) RawPayload() ([]byte, error) {
 	return raw, nil
 }
 
+// UnmarshalClaims decodes the entire token payload into dst (typically a pointer
+// to a user-defined claims struct) using the token's active Codec.
+func (t Token) UnmarshalClaims(dst any) error {
+	if dst == nil {
+		return errors.New("pase2go: dst must be a non-nil pointer")
+	}
+	rv := reflect.ValueOf(dst)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return errors.New("pase2go: dst must be a non-nil pointer")
+	}
+	raw, err := t.RawPayload()
+	if err != nil {
+		return err
+	}
+	if err := t.activeCodec().Unmarshal(raw, dst); err != nil {
+		return &TokenError{Op: "unmarshal claims", Err: err}
+	}
+	return nil
+}
+
 // Claims returns a shallow copy of the token's claims map.
 func (t Token) Claims() map[string]any {
 	if len(t.claims) == 0 {
@@ -183,16 +270,51 @@ func (t Token) Claims() map[string]any {
 	return maps.Clone(t.claims)
 }
 
+// Has reports whether key is present in the token's claims.
+func (t Token) Has(key string) bool {
+	if t.claims == nil {
+		return false
+	}
+	_, ok := t.claims[key]
+	return ok
+}
+
 // Set stores a custom or registered claim on the token.
 func (t *Token) Set(key string, val any) {
-	if t.claims == nil {
-		t.claims = make(map[string]any)
-	}
+	t.ensureWritable()
 	t.claims[key] = val
-	t.dirty = true
+}
+
+// Delete removes a claim from the token if present.
+func (t *Token) Delete(key string) {
+	if t.claims == nil {
+		return
+	}
+	if _, ok := t.claims[key]; !ok {
+		return
+	}
+	t.ensureWritable()
+	delete(t.claims, key)
+}
+
+func isImmutableScalar(v any) bool {
+	if _, ok := v.(time.Time); ok {
+		return true
+	}
+	switch reflect.ValueOf(v).Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64,
+		reflect.String:
+		return true
+	default:
+		return false
+	}
 }
 
 // Get decodes the claim stored under key into dst (which must be a non-nil pointer).
+// Missing claims wrap ErrClaimNotFound.
 func (t Token) Get(key string, dst any) error {
 	if dst == nil {
 		return errors.New("pase2go: dst must be a non-nil pointer")
@@ -202,13 +324,17 @@ func (t Token) Get(key string, dst any) error {
 		return errors.New("pase2go: dst must be a non-nil pointer")
 	}
 	if t.claims == nil {
-		return fmt.Errorf("pase2go: claim %q not found", key)
+		return fmt.Errorf("%w: %q", ErrClaimNotFound, key)
 	}
 	val, ok := t.claims[key]
 	if !ok {
-		return fmt.Errorf("pase2go: claim %q not found", key)
+		return fmt.Errorf("%w: %q", ErrClaimNotFound, key)
 	}
-	if val != nil && reflect.TypeOf(val).AssignableTo(rv.Elem().Type()) {
+	if val == nil {
+		rv.Elem().SetZero()
+		return nil
+	}
+	if isImmutableScalar(val) && reflect.TypeOf(val).AssignableTo(rv.Elem().Type()) {
 		rv.Elem().Set(reflect.ValueOf(val))
 		return nil
 	}
@@ -229,14 +355,14 @@ func (t *Token) SetString(key, val string) {
 	t.Set(key, val)
 }
 
-// GetString retrieves a string claim.
+// GetString retrieves a string claim. Missing claims wrap ErrClaimNotFound.
 func (t Token) GetString(key string) (string, error) {
 	if t.claims == nil {
-		return "", fmt.Errorf("pase2go: claim %q not found", key)
+		return "", fmt.Errorf("%w: %q", ErrClaimNotFound, key)
 	}
 	val, ok := t.claims[key]
 	if !ok {
-		return "", fmt.Errorf("pase2go: claim %q not found", key)
+		return "", fmt.Errorf("%w: %q", ErrClaimNotFound, key)
 	}
 	s, ok := val.(string)
 	if !ok {
@@ -245,19 +371,21 @@ func (t Token) GetString(key string) (string, error) {
 	return s, nil
 }
 
-// SetTime stores an RFC 3339 formatted timestamp claim.
+// SetTime stores a UTC RFC 3339 timestamp claim, preserving fractional seconds
+// when present and omitting them for whole-second timestamps.
 func (t *Token) SetTime(key string, val time.Time) {
-	t.Set(key, val.Format(time.RFC3339))
+	t.Set(key, val.UTC().Format(time.RFC3339Nano))
 }
 
 // GetTime parses an RFC 3339 timestamp claim (supporting optional fractional seconds).
+// Missing claims wrap ErrClaimNotFound.
 func (t Token) GetTime(key string) (time.Time, error) {
 	if t.claims == nil {
-		return time.Time{}, fmt.Errorf("pase2go: claim %q not found", key)
+		return time.Time{}, fmt.Errorf("%w: %q", ErrClaimNotFound, key)
 	}
 	val, ok := t.claims[key]
 	if !ok {
-		return time.Time{}, fmt.Errorf("pase2go: claim %q not found", key)
+		return time.Time{}, fmt.Errorf("%w: %q", ErrClaimNotFound, key)
 	}
 	if tm, isTime := val.(time.Time); isTime {
 		return tm, nil
@@ -271,6 +399,17 @@ func (t Token) GetTime(key string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("pase2go: invalid RFC3339 time for claim %q: %w", key, err)
 	}
 	return tm, nil
+}
+
+// SetTTL sets "iat" to time.Now().UTC() and "exp" to iat + ttl.
+func (t *Token) SetTTL(ttl time.Duration) {
+	t.SetTTLAt(time.Now().UTC(), ttl)
+}
+
+// SetTTLAt sets "iat" to now and "exp" to now + ttl.
+func (t *Token) SetTTLAt(now time.Time, ttl time.Duration) {
+	t.SetIssuedAt(now)
+	t.SetExpiration(now.Add(ttl))
 }
 
 // SetIssuer sets the "iss" registered claim.

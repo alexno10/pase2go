@@ -199,11 +199,11 @@ func TestValidAtRule(t *testing.T) {
 			leeway: []time.Duration{10 * time.Second},
 		},
 		{
-			name:    "negative_leeway_clamped_to_zero",
+			name:    "negative_leeway_rejected",
 			tok:     tok,
-			at:      base.Add(10*time.Minute + time.Second),
+			at:      base.Add(5 * time.Minute),
 			leeway:  []time.Duration{-30 * time.Second},
-			wantErr: ErrTokenExpired,
+			wantErr: ErrInvalidOptions,
 		},
 		{
 			name:    "multiple_leeways_rejected",

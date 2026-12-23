@@ -6,16 +6,16 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
         go: ["1.26", "1.27"]
-        include:
-          - os: windows-latest
-            go: "1.27"
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -26,8 +26,22 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
 
+      - name: Verify module dependencies
+        run: go mod verify
+
       - name: Run go vet
         run: go vet ./...
 
+      - name: Build CLI binary
+        run: go build ./cmd/pase2go
+
       - name: Run tests with race detector
         run: go test -race -count=1 ./...
+
+      - name: Run fuzz smoke tests (Go 1.27 Linux)
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.27'
+        run: |
+          go test -run=^$ -fuzz=FuzzParseV4Local -fuzztime=3s .
+          go test -run=^$ -fuzz=FuzzParseV4Public -fuzztime=3s .
+          go test -run=^$ -fuzz=FuzzPASERKDecode -fuzztime=3s ./paserk/v4
+          go test -run=^$ -fuzz=FuzzSealUnseal -fuzztime=3s ./x/pqc/seal

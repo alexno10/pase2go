@@ -1,6 +1,6 @@
 # Experimental Post-Quantum Cryptography (`x/pqc`)
 
-> **WARNING: `x/pqc` IS EXPERIMENTAL — DO NOT USE IN PRODUCTION.**
+> **WARNING: `x/pqc` IS EXPERIMENTAL. DO NOT USE IN PRODUCTION.**
 >
 > All packages under `x/pqc/...` carry `//go:build go1.27` and depend on Go 1.27+ standard-library primitives (`crypto/mldsa`, `crypto/mlkem`, `crypto/hpke`, `crypto/hkdf`). Draft specifications (`v5`, `v6`) and custom experimental prefixes (`xk5.`, `xk6.`, `xpqc.`) have no stability guarantees and may change incompatibly.
 
@@ -8,10 +8,10 @@
 
 | Package | Purpose | Algorithms |
 |---|---|---|
-| [`x/pqc/v5`](v5) | Official PASETO v5 Draft (NIST PQC) | `v5.local` (AES-256-CTR + HMAC-SHA384 + HKDF-SHA384), `v5.public` (ML-DSA-87 with `pk` bound in PAE) |
-| [`x/pqc/v6`](v6) | Official PASETO v6 Draft (Sodium PQC) | `v6.local` (XChaCha20 + BLAKE2b), `v6.public` (ML-DSA-44 with `pk` bound in PAE) |
+| [`x/pqc/v5`](v5) | Official PASETO v5 Draft (NIST PQC) | `v5.local` (AES-256-CTR + HMAC-SHA384 + HKDF-SHA384), `v5.public` (ML-DSA-87 + `SignDeterministic`), `xk5` PIE wrap |
+| [`x/pqc/v6`](v6) | Official PASETO v6 Draft (Sodium PQC) | `v6.local` (XChaCha20 + BLAKE2b), `v6.public` (ML-DSA-44 + `SignDeterministic`), `xk6` PIE wrap |
 | [`x/pqc/hybrid`](hybrid) | Hybrid Classical + PQ Signatures | Composite **Ed25519 + ML-DSA-65** (`xpqc.ed25519-mldsa65.public.`); **both** signatures must verify |
-| [`x/pqc/seal`](seal) | PQ & Hybrid Symmetric Key Sealing | RFC 9180 HPKE (`SuiteX25519MLKEM768` and `SuiteMLKEM1024`) for `v4`/`v5`/`v6` symmetric keys |
+| [`x/pqc/seal`](seal) | PQ & Hybrid Symmetric Key Sealing | Version-bound RFC 9180 HPKE (`xpqc.seal.v4/v5/v6.*`) with `SuiteX25519MLKEM768` and `SuiteMLKEM1024` |
 
 ---
 
@@ -113,9 +113,9 @@ Measured on Windows amd64 (`Intel Core i7-13620H`, Go `1.27.4`) via `go test -ru
 
 | Scheme | Operation | Latency | Token Size | Allocations |
 |---|---|---|---|---|
-| `v4.local` (XChaCha20 + BLAKE2b) | Encrypt / Decrypt | 1,599 ns / 1,623 ns | 288 B | 7 / 6 |
-| `v5.local` (AES-256-CTR + HMAC-SHA384) | Encrypt / Decrypt | 7,119 ns / 7,922 ns | 309 B | 50 / 49 |
-| `v6.local` (XChaCha20 + BLAKE2b) | Encrypt / Decrypt | 1,728 ns / 1,792 ns | 288 B | 7 / 6 |
+| `v4.local` (XChaCha20 + BLAKE2b) | Encrypt / Decrypt | 1,659 ns / 1,671 ns | 288 B | 7 / 6 |
+| `v5.local` (AES-256-CTR + HMAC-SHA384) | Encrypt / Decrypt | 5,701 ns / 5,630 ns | 309 B | 41 / 40 |
+| `v6.local` (XChaCha20 + BLAKE2b) | Encrypt / Decrypt | 1,710 ns / 2,130 ns | 288 B | 7 / 6 |
 | `v4.public` (Ed25519) | Sign / Verify | 17,180 ns / 37,834 ns | 289 B | 1 / 2 |
 | `v6.public` (ML-DSA-44) | Sign / Verify | 329,200 ns / 87,500 ns | 3,430 B | 5 / 3 |
 | `hybrid` (Ed25519 + ML-DSA-65) | Sign / Verify | 494,499 ns / 175,136 ns | 4,719 B | 5 / 3 |

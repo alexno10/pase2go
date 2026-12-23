@@ -4,7 +4,7 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| `v1.x` / `main` | :white_check_mark: |
+| `v1.x` / `main` | Supported |
 
 > **Note:** Experimental subpackages under `x/pqc/...` are non-production implementations of draft/experimental specifications and are **not** covered by production stability or security guarantees.
 

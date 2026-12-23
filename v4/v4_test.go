@@ -31,7 +31,10 @@ func TestKeyLifecycleAndValidation(t *testing.T) {
 	if sym2.Equal(sym) {
 		t.Fatal("cleared key should not equal original")
 	}
-	for _, b := range sym2.material {
+	if !sym2.state.cleared {
+		t.Fatal("cleared symmetric key should mark state.cleared")
+	}
+	for _, b := range sym2.state.material {
 		if b != 0 {
 			t.Fatalf("cleared symmetric key byte != 0: %d", b)
 		}

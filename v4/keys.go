@@ -9,8 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"strings"
-	"unsafe"
+	"sync"
 
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
@@ -27,18 +26,26 @@ const (
 	PublicKeySize = ed25519.PublicKeySize // 32
 )
 
+type symKeyState struct {
+	mu       sync.RWMutex
+	cleared  bool
+	material [SymmetricKeySize]byte
+}
+
 // SymmetricKey represents a 256-bit secret key intended strictly for v4.local tokens.
+// Value copies share the same underlying lifecycle: calling Clear invalidates the key
+// and all copies atomically and wipes the backing bytes.
 type SymmetricKey struct {
-	material []byte
+	state *symKeyState
 }
 
 // NewSymmetricKey generates a new cryptographically random 32-byte v4.local key.
 func NewSymmetricKey() SymmetricKey {
-	b := make([]byte, SymmetricKeySize)
-	if _, err := rand.Read(b); err != nil {
+	st := &symKeyState{}
+	if _, err := rand.Read(st.material[:]); err != nil {
 		panic(fmt.Sprintf("v4: rand.Read failed: %v", err))
 	}
-	return SymmetricKey{material: b}
+	return SymmetricKey{state: st}
 }
 
 // SymmetricKeyFromBytes constructs a SymmetricKey from a 32-byte slice.
@@ -46,29 +53,70 @@ func SymmetricKeyFromBytes(b []byte) (SymmetricKey, error) {
 	if len(b) != SymmetricKeySize {
 		return SymmetricKey{}, fmt.Errorf("%w: symmetric key must be %d bytes", errs.ErrInvalidKey, SymmetricKeySize)
 	}
-	return SymmetricKey{material: bytes.Clone(b)}, nil
+	st := &symKeyState{}
+	copy(st.material[:], b)
+	return SymmetricKey{state: st}, nil
+}
+
+func (k SymmetricKey) copyBytes(dst *[SymmetricKeySize]byte) bool {
+	if k.state == nil {
+		return false
+	}
+	k.state.mu.RLock()
+	if k.state.cleared {
+		k.state.mu.RUnlock()
+		return false
+	}
+	*dst = k.state.material
+	k.state.mu.RUnlock()
+	return true
 }
 
 // ExportBytes returns a defensive copy of the raw 32-byte key material,
 // or nil if the key is uninitialized or cleared.
 func (k SymmetricKey) ExportBytes() []byte {
-	if len(k.material) != SymmetricKeySize {
+	var buf [SymmetricKeySize]byte
+	if !k.copyBytes(&buf) {
 		return nil
 	}
-	return bytes.Clone(k.material)
+	out := make([]byte, SymmetricKeySize)
+	copy(out, buf[:])
+	encoding.ZeroBytes(buf[:])
+	return out
 }
 
 // Equal compares two SymmetricKeys in constant time.
+// Uninitialized or cleared keys are never equal to any key.
 func (k SymmetricKey) Equal(other SymmetricKey) bool {
-	if len(k.material) != SymmetricKeySize || len(other.material) != SymmetricKeySize {
+	var a, b [SymmetricKeySize]byte
+	defer encoding.ZeroBytes(a[:])
+	defer encoding.ZeroBytes(b[:])
+	if !k.copyBytes(&a) || !other.copyBytes(&b) {
 		return false
 	}
-	return encoding.ConstantTimeEqual(k.material, other.material)
+	return encoding.ConstantTimeEqual(a[:], b[:])
 }
 
-// Clear overwrites the underlying key material with zero bytes.
+// Clear overwrites the underlying key material with zero bytes and permanently
+// invalidates the key (and any copies sharing its state) for future operations.
 func (k SymmetricKey) Clear() {
-	encoding.ZeroBytes(k.material)
+	if k.state == nil {
+		return
+	}
+	k.state.mu.Lock()
+	encoding.ZeroBytes(k.state.material[:])
+	k.state.cleared = true
+	k.state.mu.Unlock()
+}
+
+// String returns a redacted placeholder to prevent accidental secret logging.
+func (k SymmetricKey) String() string {
+	return "[REDACTED v4.SymmetricKey]"
+}
+
+// GoString returns a redacted placeholder to prevent accidental secret logging with %#v.
+func (k SymmetricKey) GoString() string {
+	return "[REDACTED v4.SymmetricKey]"
 }
 
 // Encrypt encrypts payload with optional footer and implicit assertion into a v4.local token.
@@ -81,9 +129,17 @@ func (k SymmetricKey) Decrypt(token string, implicit []byte) (payload, footer []
 	return Decrypt(k, token, implicit)
 }
 
+type secretKeyState struct {
+	mu       sync.RWMutex
+	cleared  bool
+	material [SecretKeySize]byte
+}
+
 // SecretKey represents an Ed25519 signing key intended strictly for v4.public tokens.
+// Value copies share the same underlying lifecycle: calling Clear invalidates the key
+// and all copies atomically and wipes the backing bytes.
 type SecretKey struct {
-	material []byte
+	state *secretKeyState
 }
 
 // NewAsymmetricSecretKey generates a new cryptographically random Ed25519 keypair.
@@ -92,7 +148,10 @@ func NewAsymmetricSecretKey() SecretKey {
 	if err != nil {
 		panic(fmt.Sprintf("v4: ed25519.GenerateKey failed: %v", err))
 	}
-	return SecretKey{material: priv}
+	defer encoding.ZeroBytes(priv)
+	st := &secretKeyState{}
+	copy(st.material[:], priv)
+	return SecretKey{state: st}
 }
 
 // SecretKeyFromSeed derives a SecretKey from a 32-byte Ed25519 seed.
@@ -101,7 +160,10 @@ func SecretKeyFromSeed(seed []byte) (SecretKey, error) {
 		return SecretKey{}, fmt.Errorf("%w: secret key seed must be %d bytes", errs.ErrInvalidKey, SeedSize)
 	}
 	priv := ed25519.NewKeyFromSeed(seed)
-	return SecretKey{material: priv}, nil
+	defer encoding.ZeroBytes(priv)
+	st := &secretKeyState{}
+	copy(st.material[:], priv)
+	return SecretKey{state: st}, nil
 }
 
 // SecretKeyFromBytes constructs a SecretKey from a 64-byte Ed25519 private key (seed || public),
@@ -111,48 +173,98 @@ func SecretKeyFromBytes(b []byte) (SecretKey, error) {
 		return SecretKey{}, fmt.Errorf("%w: secret key must be %d bytes", errs.ErrInvalidKey, SecretKeySize)
 	}
 	derived := ed25519.NewKeyFromSeed(b[:SeedSize])
-	defer encoding.ZeroBytes(derived[:SeedSize])
+	defer encoding.ZeroBytes(derived)
 	if !encoding.ConstantTimeEqual(derived[SeedSize:], b[SeedSize:]) {
 		return SecretKey{}, fmt.Errorf("%w: secret key public half does not match seed", errs.ErrInvalidKey)
 	}
-	return SecretKey{material: bytes.Clone(b)}, nil
+	st := &secretKeyState{}
+	copy(st.material[:], b)
+	return SecretKey{state: st}, nil
 }
 
-// Public returns the corresponding Ed25519 PublicKey, or a zero PublicKey if uninitialized.
+func (k SecretKey) copyBytes(dst *[SecretKeySize]byte) bool {
+	if k.state == nil {
+		return false
+	}
+	k.state.mu.RLock()
+	if k.state.cleared {
+		k.state.mu.RUnlock()
+		return false
+	}
+	*dst = k.state.material
+	k.state.mu.RUnlock()
+	return true
+}
+
+// Public returns the corresponding Ed25519 PublicKey, or a zero PublicKey if uninitialized or cleared.
 func (k SecretKey) Public() PublicKey {
-	if len(k.material) != SecretKeySize {
+	var buf [SecretKeySize]byte
+	if !k.copyBytes(&buf) {
 		return PublicKey{}
 	}
-	return PublicKey{material: bytes.Clone(k.material[SeedSize:])}
+	pub := make([]byte, PublicKeySize)
+	copy(pub, buf[SeedSize:])
+	encoding.ZeroBytes(buf[:])
+	return PublicKey{material: pub}
 }
 
-// Seed returns a defensive copy of the 32-byte Ed25519 seed, or nil if uninitialized.
+// Seed returns a defensive copy of the 32-byte Ed25519 seed, or nil if uninitialized or cleared.
 func (k SecretKey) Seed() []byte {
-	if len(k.material) != SecretKeySize {
+	var buf [SecretKeySize]byte
+	if !k.copyBytes(&buf) {
 		return nil
 	}
-	return bytes.Clone(k.material[:SeedSize])
+	out := make([]byte, SeedSize)
+	copy(out, buf[:SeedSize])
+	encoding.ZeroBytes(buf[:])
+	return out
 }
 
-// ExportBytes returns a defensive copy of the 64-byte Ed25519 private key, or nil if uninitialized.
+// ExportBytes returns a defensive copy of the 64-byte Ed25519 private key,
+// or nil if uninitialized or cleared.
 func (k SecretKey) ExportBytes() []byte {
-	if len(k.material) != SecretKeySize {
+	var buf [SecretKeySize]byte
+	if !k.copyBytes(&buf) {
 		return nil
 	}
-	return bytes.Clone(k.material)
+	out := make([]byte, SecretKeySize)
+	copy(out, buf[:])
+	encoding.ZeroBytes(buf[:])
+	return out
 }
 
 // Equal compares two SecretKeys in constant time.
+// Uninitialized or cleared keys are never equal to any key.
 func (k SecretKey) Equal(other SecretKey) bool {
-	if len(k.material) != SecretKeySize || len(other.material) != SecretKeySize {
+	var a, b [SecretKeySize]byte
+	defer encoding.ZeroBytes(a[:])
+	defer encoding.ZeroBytes(b[:])
+	if !k.copyBytes(&a) || !other.copyBytes(&b) {
 		return false
 	}
-	return encoding.ConstantTimeEqual(k.material, other.material)
+	return encoding.ConstantTimeEqual(a[:], b[:])
 }
 
-// Clear overwrites the underlying secret key material with zero bytes.
+// Clear overwrites the underlying secret key material with zero bytes and permanently
+// invalidates the key (and any copies sharing its state) for future operations.
 func (k SecretKey) Clear() {
-	encoding.ZeroBytes(k.material)
+	if k.state == nil {
+		return
+	}
+	k.state.mu.Lock()
+	encoding.ZeroBytes(k.state.material[:])
+	k.state.cleared = true
+	k.state.mu.Unlock()
+}
+
+// String returns a redacted placeholder to prevent accidental secret logging.
+func (k SecretKey) String() string {
+	return "[REDACTED v4.SecretKey]"
+}
+
+// GoString returns a redacted placeholder to prevent accidental secret logging with %#v.
+func (k SecretKey) GoString() string {
+	return "[REDACTED v4.SecretKey]"
 }
 
 // Sign signs payload with optional footer and implicit assertion into a v4.public token.
@@ -162,10 +274,13 @@ func (k SecretKey) Sign(payload, footer, implicit []byte) (string, error) {
 
 // ExportPEM encodes the SecretKey in PKCS#8 PEM format ("PRIVATE KEY").
 func (k SecretKey) ExportPEM() ([]byte, error) {
-	if len(k.material) != SecretKeySize {
+	var buf [SecretKeySize]byte
+	if !k.copyBytes(&buf) {
 		return nil, fmt.Errorf("%w: uninitialized secret key", errs.ErrInvalidKey)
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(ed25519.PrivateKey(k.material))
+	defer encoding.ZeroBytes(buf[:])
+
+	der, err := x509.MarshalPKCS8PrivateKey(ed25519.PrivateKey(buf[:]))
 	if err != nil {
 		return nil, fmt.Errorf("%w: marshal PKCS8 private key: %v", errs.ErrInvalidKey, err)
 	}
@@ -178,9 +293,16 @@ func (k SecretKey) ExportPEM() ([]byte, error) {
 
 // SecretKeyFromPEM decodes a PKCS#8 PEM-encoded Ed25519 private key.
 func SecretKeyFromPEM(pemBytes []byte) (SecretKey, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
+	block, rest := pem.Decode(pemBytes)
+	if block == nil || len(bytes.TrimSpace(rest)) > 0 {
+		if block != nil {
+			encoding.ZeroBytes(block.Bytes)
+		}
 		return SecretKey{}, fmt.Errorf("%w: invalid PEM block", errs.ErrInvalidKey)
+	}
+	defer encoding.ZeroBytes(block.Bytes)
+	if block.Type != "PRIVATE KEY" {
+		return SecretKey{}, fmt.Errorf("%w: unexpected PEM block type %q", errs.ErrInvalidKey, block.Type)
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -190,7 +312,10 @@ func SecretKeyFromPEM(pemBytes []byte) (SecretKey, error) {
 	if !ok || len(priv) != SecretKeySize {
 		return SecretKey{}, fmt.Errorf("%w: PEM key is not Ed25519", errs.ErrInvalidKey)
 	}
-	return SecretKey{material: bytes.Clone(priv)}, nil
+	defer encoding.ZeroBytes(priv)
+	st := &secretKeyState{}
+	copy(st.material[:], priv)
+	return SecretKey{state: st}, nil
 }
 
 // PublicKey represents an Ed25519 public key intended strictly for v4.public tokens.
@@ -244,9 +369,12 @@ func (k PublicKey) ExportPEM() ([]byte, error) {
 
 // PublicKeyFromPEM decodes a PKIX PEM-encoded Ed25519 public key.
 func PublicKeyFromPEM(pemBytes []byte) (PublicKey, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
+	block, rest := pem.Decode(pemBytes)
+	if block == nil || len(bytes.TrimSpace(rest)) > 0 {
 		return PublicKey{}, fmt.Errorf("%w: invalid PEM block", errs.ErrInvalidKey)
+	}
+	if block.Type != "PUBLIC KEY" {
+		return PublicKey{}, fmt.Errorf("%w: unexpected PEM block type %q", errs.ErrInvalidKey, block.Type)
 	}
 	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
@@ -257,60 +385,4 @@ func PublicKeyFromPEM(pemBytes []byte) (PublicKey, error) {
 		return PublicKey{}, fmt.Errorf("%w: PEM key is not Ed25519", errs.ErrInvalidKey)
 	}
 	return PublicKey{material: bytes.Clone(pub)}, nil
-}
-
-func splitToken(token, expectedHeader string) (body, footer []byte, err error) {
-	if !strings.HasPrefix(token, expectedHeader) {
-		return nil, nil, errs.ErrInvalidHeader
-	}
-	rest := token[len(expectedHeader):]
-	var encBody, encFooter string
-	if idx := strings.IndexByte(rest, '.'); idx >= 0 {
-		encBody = rest[:idx]
-		encFooter = rest[idx+1:]
-		if encFooter == "" || strings.IndexByte(encFooter, '.') >= 0 {
-			return nil, nil, errs.ErrInvalidToken
-		}
-	} else {
-		encBody = rest
-	}
-	if encBody == "" {
-		return nil, nil, errs.ErrInvalidToken
-	}
-
-	body, err = encoding.Decode(encBody)
-	if err != nil {
-		return nil, nil, err
-	}
-	if encFooter != "" {
-		footer, err = encoding.Decode(encFooter)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(footer) == 0 {
-			return nil, nil, errs.ErrInvalidToken
-		}
-	}
-	return body, footer, nil
-}
-
-func formatToken(header string, body, footer []byte) string {
-	bodyEncLen := encoding.EncodedLen(len(body))
-	total := len(header) + bodyEncLen
-	var footerEncLen int
-	if len(footer) > 0 {
-		footerEncLen = encoding.EncodedLen(len(footer))
-		total += 1 + footerEncLen
-	}
-
-	out := make([]byte, total)
-	n := copy(out, header)
-	encoding.EncodeToBuf(out[n:n+bodyEncLen], body)
-	n += bodyEncLen
-	if len(footer) > 0 {
-		out[n] = '.'
-		n++
-		encoding.EncodeToBuf(out[n:n+footerEncLen], footer)
-	}
-	return unsafe.String(unsafe.SliceData(out), len(out))
 }

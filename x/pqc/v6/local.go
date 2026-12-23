@@ -9,6 +9,7 @@ import (
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
 	"github.com/alexno10/pase2go/internal/pae"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/chacha20"
 )
@@ -31,20 +32,29 @@ var (
 // Encrypt encrypts payload with key, optional footer, and optional implicit
 // assertion into a draft v6.local token string.
 func Encrypt(key SymmetricKey, payload, footer, implicit []byte) (string, error) {
-	if len(key.material) != SymmetricKeySize {
+	var rawKey [SymmetricKeySize]byte
+	if !key.copyBytes(&rawKey) {
 		return "", fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
+	defer encoding.ZeroBytes(rawKey[:])
+
 	var nonce [localNonceSize]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", fmt.Errorf("v6: generate nonce: %w", err)
 	}
-	return encryptWithNonce(key, payload, footer, implicit, nonce[:])
+	return encryptRawWithNonce(rawKey[:], payload, footer, implicit, nonce[:])
 }
 
 func encryptWithNonce(key SymmetricKey, payload, footer, implicit, nonce []byte) (string, error) {
-	if len(key.material) != SymmetricKeySize {
+	var rawKey [SymmetricKeySize]byte
+	if !key.copyBytes(&rawKey) {
 		return "", fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
+	defer encoding.ZeroBytes(rawKey[:])
+	return encryptRawWithNonce(rawKey[:], payload, footer, implicit, nonce)
+}
+
+func encryptRawWithNonce(rawKey, payload, footer, implicit, nonce []byte) (string, error) {
 	if len(nonce) != localNonceSize {
 		return "", fmt.Errorf("%w: nonce must be %d bytes", errs.ErrInvalidToken, localNonceSize)
 	}
@@ -54,10 +64,10 @@ func encryptWithNonce(key SymmetricKey, payload, footer, implicit, nonce []byte)
 	defer encoding.ZeroBytes(encTmp[:])
 	defer encoding.ZeroBytes(authKey[:])
 
-	if err := deriveEncryptKeys(key.material, nonce, &encTmp); err != nil {
+	if err := deriveEncryptKeys(rawKey, nonce, &encTmp); err != nil {
 		return "", err
 	}
-	if err := deriveAuthKey(key.material, nonce, &authKey); err != nil {
+	if err := deriveAuthKey(rawKey, nonce, &authKey); err != nil {
 		return "", err
 	}
 
@@ -84,7 +94,7 @@ func encryptWithNonce(key SymmetricKey, payload, footer, implicit, nonce []byte)
 	}
 	copy(body[localNonceSize+len(payload):], tag[:])
 
-	return formatToken(LocalHeader, body, footer), nil
+	return tokenfmt.Format(LocalHeader, body, footer), nil
 }
 
 // Decrypt authenticates and decrypts a draft v6.local token.
@@ -99,11 +109,13 @@ func DecryptWithExpectedFooter(key SymmetricKey, token string, expectedFooter, i
 }
 
 func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, checkFooter bool, implicit []byte) (payload, footer []byte, err error) {
-	if len(key.material) != SymmetricKeySize {
+	var rawKey [SymmetricKeySize]byte
+	if !key.copyBytes(&rawKey) {
 		return nil, nil, fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
+	defer encoding.ZeroBytes(rawKey[:])
 
-	body, footer, err := splitToken(token, LocalHeader)
+	body, footer, err := tokenfmt.Split(token, LocalHeader)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,7 +132,7 @@ func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, chec
 
 	var authKey [32]byte
 	defer encoding.ZeroBytes(authKey[:])
-	if err := deriveAuthKey(key.material, nonce, &authKey); err != nil {
+	if err := deriveAuthKey(rawKey[:], nonce, &authKey); err != nil {
 		return nil, nil, err
 	}
 
@@ -134,7 +146,7 @@ func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, chec
 
 	var encTmp [splitKeySize]byte
 	defer encoding.ZeroBytes(encTmp[:])
-	if err := deriveEncryptKeys(key.material, nonce, &encTmp); err != nil {
+	if err := deriveEncryptKeys(rawKey[:], nonce, &encTmp); err != nil {
 		return nil, nil, err
 	}
 
@@ -143,7 +155,7 @@ func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, chec
 		return nil, nil, fmt.Errorf("v6: xchacha20 init: %w", err)
 	}
 	cipher.XORKeyStream(ciphertext, ciphertext)
-	return ciphertext, footer, nil
+	return ciphertext[:len(ciphertext):len(ciphertext)], footer, nil
 }
 
 func deriveEncryptKeys(key, nonce []byte, dst *[splitKeySize]byte) error {

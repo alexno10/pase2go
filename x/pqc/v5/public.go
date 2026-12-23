@@ -10,6 +10,7 @@ import (
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
 	"github.com/alexno10/pase2go/internal/pae"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 )
 
 // PublicHeader is the draft PASETO v5.public token header prefix.
@@ -17,15 +18,35 @@ const PublicHeader = "v5.public."
 
 var publicHeaderBytes = []byte(PublicHeader)
 
-// Sign signs payload with an ML-DSA-87 SecretKey, optional footer, and optional
-// implicit assertion into a draft v5.public token string, binding the public key in PAE.
+// Sign signs payload with an ML-DSA-87 SecretKey (hedged signing per FIPS 204),
+// optional footer, and optional implicit assertion into a draft v5.public token string,
+// binding the public key in PAE.
 func Sign(key SecretKey, payload, footer, implicit []byte) (string, error) {
-	if key.sk == nil || len(key.pkBytes) != PublicKeySize {
+	return signInternal(key, payload, footer, implicit, false)
+}
+
+// SignDeterministic produces a deterministic ML-DSA-87 signature (useful for
+// Known Answer Tests and reproducible test vectors).
+func SignDeterministic(key SecretKey, payload, footer, implicit []byte) (string, error) {
+	return signInternal(key, payload, footer, implicit, true)
+}
+
+func signInternal(key SecretKey, payload, footer, implicit []byte, deterministic bool) (string, error) {
+	sk, pkBytes, ok := key.snapshot()
+	if !ok {
 		return "", fmt.Errorf("%w: uninitialized secret key", errs.ErrInvalidKey)
 	}
 
-	m2 := pae.Encode(key.pkBytes, publicHeaderBytes, payload, footer, implicit)
-	sig, err := key.sk.Sign(rand.Reader, m2, nil)
+	m2 := pae.Encode(pkBytes, publicHeaderBytes, payload, footer, implicit)
+	var (
+		sig []byte
+		err error
+	)
+	if deterministic {
+		sig, err = sk.SignDeterministic(m2, nil)
+	} else {
+		sig, err = sk.Sign(rand.Reader, m2, nil)
+	}
 	if err != nil {
 		return "", fmt.Errorf("v5: ML-DSA-87 sign: %w", err)
 	}
@@ -37,7 +58,7 @@ func Sign(key SecretKey, payload, footer, implicit []byte) (string, error) {
 	copy(body, payload)
 	copy(body[len(payload):], sig)
 
-	return formatToken(PublicHeader, body, footer), nil
+	return tokenfmt.Format(PublicHeader, body, footer), nil
 }
 
 // Verify verifies a draft v5.public token using an ML-DSA-87 PublicKey and
@@ -57,7 +78,7 @@ func verifyInternal(key PublicKey, token string, expectedFooter []byte, checkFoo
 		return nil, nil, fmt.Errorf("%w: uninitialized public key", errs.ErrInvalidKey)
 	}
 
-	body, footer, err := splitToken(token, PublicHeader)
+	body, footer, err := tokenfmt.Split(token, PublicHeader)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -75,5 +96,5 @@ func verifyInternal(key PublicKey, token string, expectedFooter []byte, checkFoo
 	if err := mldsa.Verify(key.pk, m2, sig, nil); err != nil {
 		return nil, nil, errs.ErrInvalidSignature
 	}
-	return msg, footer, nil
+	return msg[:len(msg):len(msg)], footer, nil
 }

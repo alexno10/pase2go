@@ -17,6 +17,7 @@ import (
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
 	"github.com/alexno10/pase2go/internal/pae"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 	v4 "github.com/alexno10/pase2go/v4"
 )
 
@@ -133,7 +134,7 @@ func TestV5LocalAndPublicWithRootParser(t *testing.T) {
 	}
 
 	// Verify pk is bound as first element in PAE per Version5.md.
-	rawSigPart, _, err := splitToken(pubStr, PublicHeader)
+	rawSigPart, _, err := tokenfmt.Split(pubStr, PublicHeader)
 	if err != nil {
 		t.Fatal(err)
 	}

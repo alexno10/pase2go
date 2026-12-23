@@ -12,12 +12,12 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"fmt"
-	"strings"
-	"unsafe"
+	"sync"
 
 	"github.com/alexno10/pase2go"
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 	"golang.org/x/crypto/blake2b"
 )
 
@@ -35,12 +35,14 @@ const (
 // Experimental PASERK-style key headers for draft v6 (prefixed with "xk6."
 // to avoid colliding with any future finalized PASERK v6 specification).
 const (
-	LocalKeyHeader  = "xk6.local."
-	PublicKeyHeader = "xk6.public."
-	SecretKeyHeader = "xk6.secret."
-	LIDHeader       = "xk6.lid."
-	PIDHeader       = "xk6.pid."
-	SIDHeader       = "xk6.sid."
+	LocalKeyHeader      = "xk6.local."
+	PublicKeyHeader     = "xk6.public."
+	SecretKeyHeader     = "xk6.secret."
+	LIDHeader           = "xk6.lid."
+	PIDHeader           = "xk6.pid."
+	SIDHeader           = "xk6.sid."
+	LocalWrapPIEHeader  = "xk6.local-wrap.pie."
+	SecretWrapPIEHeader = "xk6.secret-wrap.pie."
 )
 
 const idDigestSize = 33 // 264 bits -> 44 Base64url chars
@@ -52,18 +54,25 @@ var (
 	_ pase2go.PublicVerifier = PublicKey{}
 )
 
+type symKeyState struct {
+	mu       sync.RWMutex
+	cleared  bool
+	material [SymmetricKeySize]byte
+}
+
 // SymmetricKey represents a 256-bit key intended strictly for v6.local tokens.
+// Value copies share the same lifecycle: calling Clear invalidates all copies atomically.
 type SymmetricKey struct {
-	material []byte
+	state *symKeyState
 }
 
 // NewSymmetricKey generates a cryptographically random 32-byte v6.local key.
 func NewSymmetricKey() SymmetricKey {
-	b := make([]byte, SymmetricKeySize)
-	if _, err := rand.Read(b); err != nil {
+	st := &symKeyState{}
+	if _, err := rand.Read(st.material[:]); err != nil {
 		panic(fmt.Sprintf("v6: rand.Read failed: %v", err))
 	}
-	return SymmetricKey{material: b}
+	return SymmetricKey{state: st}
 }
 
 // SymmetricKeyFromBytes constructs a SymmetricKey from a 32-byte slice.
@@ -71,33 +80,64 @@ func SymmetricKeyFromBytes(b []byte) (SymmetricKey, error) {
 	if len(b) != SymmetricKeySize {
 		return SymmetricKey{}, fmt.Errorf("%w: symmetric key must be %d bytes", errs.ErrInvalidKey, SymmetricKeySize)
 	}
-	return SymmetricKey{material: bytes.Clone(b)}, nil
+	st := &symKeyState{}
+	copy(st.material[:], b)
+	return SymmetricKey{state: st}, nil
+}
+
+func (k SymmetricKey) copyBytes(dst *[SymmetricKeySize]byte) bool {
+	if k.state == nil {
+		return false
+	}
+	k.state.mu.RLock()
+	if k.state.cleared {
+		k.state.mu.RUnlock()
+		return false
+	}
+	*dst = k.state.material
+	k.state.mu.RUnlock()
+	return true
 }
 
 // ExportBytes returns a defensive copy of the 32-byte key material, or nil if uninitialized/cleared.
 func (k SymmetricKey) ExportBytes() []byte {
-	if len(k.material) != SymmetricKeySize {
+	var buf [SymmetricKeySize]byte
+	if !k.copyBytes(&buf) {
 		return nil
 	}
-	return bytes.Clone(k.material)
+	out := make([]byte, SymmetricKeySize)
+	copy(out, buf[:])
+	encoding.ZeroBytes(buf[:])
+	return out
 }
 
 // Equal compares two SymmetricKeys in constant time.
 func (k SymmetricKey) Equal(other SymmetricKey) bool {
-	if len(k.material) != SymmetricKeySize || len(other.material) != SymmetricKeySize {
+	var a, b [SymmetricKeySize]byte
+	defer encoding.ZeroBytes(a[:])
+	defer encoding.ZeroBytes(b[:])
+	if !k.copyBytes(&a) || !other.copyBytes(&b) {
 		return false
 	}
-	return encoding.ConstantTimeEqual(k.material, other.material)
+	return encoding.ConstantTimeEqual(a[:], b[:])
 }
 
-// Clear overwrites the underlying key material with zero bytes.
+// Clear overwrites the underlying key material with zero bytes and invalidates all copies.
 func (k *SymmetricKey) Clear() {
-	if k == nil {
+	if k == nil || k.state == nil {
 		return
 	}
-	encoding.ZeroBytes(k.material)
-	k.material = nil
+	k.state.mu.Lock()
+	encoding.ZeroBytes(k.state.material[:])
+	k.state.cleared = true
+	k.state.mu.Unlock()
 }
+
+// String returns a redacted placeholder to prevent accidental secret logging.
+func (k SymmetricKey) String() string { return "[REDACTED x/pqc/v6.SymmetricKey]" }
+
+// GoString returns a redacted placeholder to prevent accidental secret logging with %#v.
+func (k SymmetricKey) GoString() string { return "[REDACTED x/pqc/v6.SymmetricKey]" }
 
 // Encrypt encrypts payload with optional footer and implicit assertion into a v6.local token.
 func (k SymmetricKey) Encrypt(payload, footer, implicit []byte) (string, error) {
@@ -109,22 +149,28 @@ func (k SymmetricKey) Decrypt(token string, implicit []byte) (payload, footer []
 	return Decrypt(k, token, implicit)
 }
 
-// SecretKey represents an ML-DSA-44 signing key intended strictly for v6.public tokens.
-type SecretKey struct {
+type secretKeyState struct {
+	mu      sync.RWMutex
+	cleared bool
 	sk      *mldsa.PrivateKey
-	seed    []byte
+	seed    [SeedSize]byte
 	pkBytes []byte
+}
+
+// SecretKey represents an ML-DSA-44 signing key intended strictly for v6.public tokens.
+// Value copies share the same lifecycle: calling Clear invalidates all copies atomically.
+type SecretKey struct {
+	state *secretKeyState
 }
 
 // NewAsymmetricSecretKey generates a cryptographically random ML-DSA-44 keypair.
 func NewAsymmetricSecretKey() (SecretKey, error) {
-	seed := make([]byte, SeedSize)
-	if _, err := rand.Read(seed); err != nil {
+	var seed [SeedSize]byte
+	if _, err := rand.Read(seed[:]); err != nil {
 		return SecretKey{}, fmt.Errorf("v6: generate seed: %w", err)
 	}
-	sk, err := SecretKeyFromSeed(seed)
-	encoding.ZeroBytes(seed)
-	return sk, err
+	defer encoding.ZeroBytes(seed[:])
+	return SecretKeyFromSeed(seed[:])
 }
 
 // SecretKeyFromSeed derives an ML-DSA-44 SecretKey from a 32-byte seed.
@@ -132,62 +178,106 @@ func SecretKeyFromSeed(seed []byte) (SecretKey, error) {
 	if len(seed) != SeedSize {
 		return SecretKey{}, fmt.Errorf("%w: secret key seed must be %d bytes", errs.ErrInvalidKey, SeedSize)
 	}
-	seedCopy := bytes.Clone(seed)
-	sk, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), seedCopy)
+	st := &secretKeyState{}
+	copy(st.seed[:], seed)
+	sk, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), st.seed[:])
 	if err != nil {
-		encoding.ZeroBytes(seedCopy)
+		encoding.ZeroBytes(st.seed[:])
 		return SecretKey{}, fmt.Errorf("%w: ML-DSA-44 seed: %v", errs.ErrInvalidKey, err)
 	}
 	pkBytes := sk.PublicKey().Bytes()
 	if len(pkBytes) != PublicKeySize {
-		encoding.ZeroBytes(seedCopy)
+		encoding.ZeroBytes(st.seed[:])
 		return SecretKey{}, fmt.Errorf("%w: unexpected ML-DSA-44 public key size", errs.ErrInvalidKey)
 	}
-	return SecretKey{
-		sk:      sk,
-		seed:    seedCopy,
-		pkBytes: pkBytes,
-	}, nil
+	st.sk = sk
+	st.pkBytes = pkBytes
+	return SecretKey{state: st}, nil
 }
 
-// Public returns the corresponding ML-DSA-44 PublicKey, or a zero PublicKey if uninitialized.
+func (k SecretKey) snapshot() (*mldsa.PrivateKey, []byte, bool) {
+	if k.state == nil {
+		return nil, nil, false
+	}
+	k.state.mu.RLock()
+	if k.state.cleared || k.state.sk == nil || len(k.state.pkBytes) != PublicKeySize {
+		k.state.mu.RUnlock()
+		return nil, nil, false
+	}
+	sk := k.state.sk
+	pkBytes := bytes.Clone(k.state.pkBytes)
+	k.state.mu.RUnlock()
+	return sk, pkBytes, true
+}
+
+func (k SecretKey) copySeed(dst *[SeedSize]byte) bool {
+	if k.state == nil {
+		return false
+	}
+	k.state.mu.RLock()
+	if k.state.cleared || k.state.sk == nil {
+		k.state.mu.RUnlock()
+		return false
+	}
+	*dst = k.state.seed
+	k.state.mu.RUnlock()
+	return true
+}
+
+// Public returns the corresponding ML-DSA-44 PublicKey, or a zero PublicKey if uninitialized or cleared.
 func (k SecretKey) Public() PublicKey {
-	if k.sk == nil || len(k.pkBytes) != PublicKeySize {
+	sk, pkBytes, ok := k.snapshot()
+	if !ok {
 		return PublicKey{}
 	}
 	return PublicKey{
-		pk:  k.sk.PublicKey(),
-		raw: bytes.Clone(k.pkBytes),
+		pk:  sk.PublicKey(),
+		raw: pkBytes,
 	}
 }
 
-// Seed returns a defensive copy of the 32-byte ML-DSA-44 seed, or nil if uninitialized.
+// Seed returns a defensive copy of the 32-byte ML-DSA-44 seed, or nil if uninitialized or cleared.
 func (k SecretKey) Seed() []byte {
-	if k.sk == nil || len(k.seed) != SeedSize {
+	var buf [SeedSize]byte
+	if !k.copySeed(&buf) {
 		return nil
 	}
-	return bytes.Clone(k.seed)
+	out := make([]byte, SeedSize)
+	copy(out, buf[:])
+	encoding.ZeroBytes(buf[:])
+	return out
 }
 
 // Equal compares two SecretKeys in constant time.
 func (k SecretKey) Equal(other SecretKey) bool {
-	if k.sk == nil || other.sk == nil || len(k.seed) != SeedSize || len(other.seed) != SeedSize {
+	var a, b [SeedSize]byte
+	defer encoding.ZeroBytes(a[:])
+	defer encoding.ZeroBytes(b[:])
+	if !k.copySeed(&a) || !other.copySeed(&b) {
 		return false
 	}
-	return encoding.ConstantTimeEqual(k.seed, other.seed)
+	return encoding.ConstantTimeEqual(a[:], b[:])
 }
 
-// Clear wipes the seed buffer and clears the key reference.
+// Clear wipes the seed buffer and invalidates the key and all copies atomically.
 func (k *SecretKey) Clear() {
-	if k == nil {
+	if k == nil || k.state == nil {
 		return
 	}
-	encoding.ZeroBytes(k.seed)
-	encoding.ZeroBytes(k.pkBytes)
-	k.seed = nil
-	k.pkBytes = nil
-	k.sk = nil
+	k.state.mu.Lock()
+	encoding.ZeroBytes(k.state.seed[:])
+	encoding.ZeroBytes(k.state.pkBytes)
+	k.state.pkBytes = nil
+	k.state.sk = nil
+	k.state.cleared = true
+	k.state.mu.Unlock()
 }
+
+// String returns a redacted placeholder to prevent accidental secret logging.
+func (k SecretKey) String() string { return "[REDACTED x/pqc/v6.SecretKey]" }
+
+// GoString returns a redacted placeholder to prevent accidental secret logging with %#v.
+func (k SecretKey) GoString() string { return "[REDACTED x/pqc/v6.SecretKey]" }
 
 // Sign signs payload with optional footer and implicit assertion into a v6.public token.
 func (k SecretKey) Sign(payload, footer, implicit []byte) (string, error) {
@@ -249,7 +339,7 @@ func EncodeLocal(key SymmetricKey) (string, error) {
 
 // DecodeLocal deserializes an "xk6.local." key string into a SymmetricKey.
 func DecodeLocal(s string) (SymmetricKey, error) {
-	raw, err := decodeKeyPayload(s, LocalKeyHeader, SymmetricKeySize)
+	raw, err := tokenfmt.DecodeKeyPayload(s, LocalKeyHeader, SymmetricKeySize)
 	if err != nil {
 		return SymmetricKey{}, err
 	}
@@ -268,7 +358,7 @@ func EncodePublic(key PublicKey) (string, error) {
 
 // DecodePublic deserializes an "xk6.public." key string into a PublicKey.
 func DecodePublic(s string) (PublicKey, error) {
-	raw, err := decodeKeyPayload(s, PublicKeyHeader, PublicKeySize)
+	raw, err := tokenfmt.DecodeKeyPayload(s, PublicKeyHeader, PublicKeySize)
 	if err != nil {
 		return PublicKey{}, err
 	}
@@ -287,7 +377,7 @@ func EncodeSecret(key SecretKey) (string, error) {
 
 // DecodeSecret deserializes an "xk6.secret." seed string into a SecretKey.
 func DecodeSecret(s string) (SecretKey, error) {
-	raw, err := decodeKeyPayload(s, SecretKeyHeader, SeedSize)
+	raw, err := tokenfmt.DecodeKeyPayload(s, SecretKeyHeader, SeedSize)
 	if err != nil {
 		return SecretKey{}, err
 	}
@@ -295,13 +385,18 @@ func DecodeSecret(s string) (SecretKey, error) {
 	return SecretKeyFromSeed(raw)
 }
 
-// LocalID computes the experimental "xk6.lid." identifier using BLAKE2b-264.
+// LocalID computes the experimental "xk6.lid." identifier using BLAKE2b-264
+// without allocating an immutable heap string containing the plaintext key.
 func LocalID(key SymmetricKey) (string, error) {
-	ser, err := EncodeLocal(key)
-	if err != nil {
-		return "", err
+	var raw [SymmetricKeySize]byte
+	if !key.copyBytes(&raw) {
+		return "", fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
-	return computeBLAKE2bID(LIDHeader, ser)
+	defer encoding.ZeroBytes(raw[:])
+	var encBuf [43]byte
+	defer encoding.ZeroBytes(encBuf[:])
+	enc := encoding.EncodeToBuf(encBuf[:], raw[:])
+	return computeBLAKE2bIDParts(LIDHeader, []byte(LocalKeyHeader), enc)
 }
 
 // PublicID computes the experimental "xk6.pid." identifier using BLAKE2b-264.
@@ -310,101 +405,33 @@ func PublicID(key PublicKey) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return computeBLAKE2bID(PIDHeader, ser)
+	return computeBLAKE2bIDParts(PIDHeader, []byte(ser))
 }
 
-// SecretID computes the experimental "xk6.sid." identifier using BLAKE2b-264.
+// SecretID computes the experimental "xk6.sid." identifier using BLAKE2b-264
+// without allocating an immutable heap string containing the secret seed.
 func SecretID(key SecretKey) (string, error) {
-	ser, err := EncodeSecret(key)
-	if err != nil {
-		return "", err
+	var seed [SeedSize]byte
+	if !key.copySeed(&seed) {
+		return "", fmt.Errorf("%w: uninitialized secret key", errs.ErrInvalidKey)
 	}
-	return computeBLAKE2bID(SIDHeader, ser)
+	defer encoding.ZeroBytes(seed[:])
+	var encBuf [43]byte
+	defer encoding.ZeroBytes(encBuf[:])
+	enc := encoding.EncodeToBuf(encBuf[:], seed[:])
+	return computeBLAKE2bIDParts(SIDHeader, []byte(SecretKeyHeader), enc)
 }
 
-func computeBLAKE2bID(idHeader, serialized string) (string, error) {
+func computeBLAKE2bIDParts(idHeader string, parts ...[]byte) (string, error) {
 	h, err := blake2b.New(idDigestSize, nil)
 	if err != nil {
 		return "", fmt.Errorf("v6: blake2b init: %w", err)
 	}
 	_, _ = h.Write([]byte(idHeader))
-	_, _ = h.Write([]byte(serialized))
+	for _, p := range parts {
+		_, _ = h.Write(p)
+	}
 	var digest [idDigestSize]byte
 	h.Sum(digest[:0])
 	return idHeader + encoding.Encode(digest[:]), nil
-}
-
-func decodeKeyPayload(s, header string, wantLen int) ([]byte, error) {
-	if !strings.HasPrefix(s, header) {
-		return nil, errs.ErrInvalidHeader
-	}
-	rest := s[len(header):]
-	if rest == "" || strings.IndexByte(rest, '.') >= 0 {
-		return nil, errs.ErrInvalidToken
-	}
-	raw, err := encoding.Decode(rest)
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) != wantLen {
-		encoding.ZeroBytes(raw)
-		return nil, fmt.Errorf("%w: unexpected decoded key length", errs.ErrInvalidKey)
-	}
-	return raw, nil
-}
-
-func splitToken(token, expectedHeader string) (body, footer []byte, err error) {
-	if !strings.HasPrefix(token, expectedHeader) {
-		return nil, nil, errs.ErrInvalidHeader
-	}
-	rest := token[len(expectedHeader):]
-	var encBody, encFooter string
-	if idx := strings.IndexByte(rest, '.'); idx >= 0 {
-		encBody = rest[:idx]
-		encFooter = rest[idx+1:]
-		if encFooter == "" || strings.IndexByte(encFooter, '.') >= 0 {
-			return nil, nil, errs.ErrInvalidToken
-		}
-	} else {
-		encBody = rest
-	}
-	if encBody == "" {
-		return nil, nil, errs.ErrInvalidToken
-	}
-
-	body, err = encoding.Decode(encBody)
-	if err != nil {
-		return nil, nil, err
-	}
-	if encFooter != "" {
-		footer, err = encoding.Decode(encFooter)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(footer) == 0 {
-			return nil, nil, errs.ErrInvalidToken
-		}
-	}
-	return body, footer, nil
-}
-
-func formatToken(header string, body, footer []byte) string {
-	bodyEncLen := encoding.EncodedLen(len(body))
-	total := len(header) + bodyEncLen
-	var footerEncLen int
-	if len(footer) > 0 {
-		footerEncLen = encoding.EncodedLen(len(footer))
-		total += 1 + footerEncLen
-	}
-
-	out := make([]byte, total)
-	n := copy(out, header)
-	encoding.EncodeToBuf(out[n:n+bodyEncLen], body)
-	n += bodyEncLen
-	if len(footer) > 0 {
-		out[n] = '.'
-		n++
-		encoding.EncodeToBuf(out[n:n+footerEncLen], footer)
-	}
-	return unsafe.String(unsafe.SliceData(out), len(out))
 }

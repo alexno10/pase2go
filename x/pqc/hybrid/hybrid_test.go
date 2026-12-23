@@ -4,8 +4,6 @@ package hybrid
 
 import (
 	"crypto/ed25519"
-	"crypto/mldsa"
-	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
@@ -15,6 +13,7 @@ import (
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
 	"github.com/alexno10/pase2go/internal/pae"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 )
 
 func TestHybridSignAndParseWithRootParser(t *testing.T) {
@@ -74,30 +73,29 @@ func TestHybridDefenseInDepthBothSignaturesRequired(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body, gotFooter, err := splitToken(signed, Header)
+	body, gotFooter, err := tokenfmt.Split(signed, Header)
 	if err != nil {
 		t.Fatal(err)
 	}
 	msg := body[:len(body)-SignatureSize]
 
-	// 1. Corrupt 1 bit inside Ed25519 signature ONLY (ML-DSA-65 signature still valid).
+	// Corrupt 1 bit inside Ed25519 signature only (ML-DSA-65 remains valid).
 	corruptEd := append([]byte(nil), body...)
 	corruptEd[len(msg)] ^= 0x01
-	tokBadEd := formatToken(Header, corruptEd, gotFooter)
+	tokBadEd := tokenfmt.Format(Header, corruptEd, gotFooter)
 	if _, _, err := pk.Verify(tokBadEd, implicit); !errors.Is(err, errs.ErrInvalidSignature) {
 		t.Fatalf("corrupted Ed25519 half = %v, want ErrInvalidSignature", err)
 	}
 
-	// 2. Corrupt 1 bit inside ML-DSA-65 signature ONLY (Ed25519 signature still valid).
+	// Corrupt 1 bit inside ML-DSA-65 signature only (Ed25519 remains valid).
 	corruptML := append([]byte(nil), body...)
 	corruptML[len(corruptML)-1] ^= 0x01
-	tokBadML := formatToken(Header, corruptML, gotFooter)
+	tokBadML := tokenfmt.Format(Header, corruptML, gotFooter)
 	if _, _, err := pk.Verify(tokBadML, implicit); !errors.Is(err, errs.ErrInvalidSignature) {
 		t.Fatalf("corrupted ML-DSA-65 half = %v, want ErrInvalidSignature", err)
 	}
 
-	// 3. Re-sign only with Ed25519 under a second key while keeping ML-DSA-65 valid (or vice versa):
-	// swapping either half of pk must fail even if one half verifies.
+	// Swapping either half of the composite public key must fail verification.
 	otherSK, _ := GenerateKey()
 	otherPK := otherSK.Public()
 
@@ -112,10 +110,15 @@ func TestHybridDefenseInDepthBothSignaturesRequired(t *testing.T) {
 		t.Fatalf("swapped Ed25519 pk = %v, want ErrInvalidSignature", err)
 	}
 
-	// 4. Forged token where attacker signs PAE with swapped pk binding only for one half fails.
-	m2 := pae.Encode(pk.edPK, pk.mlPKRaw, headerBytes, msg, gotFooter, implicit)
-	_ = ed25519.Sign(sk.edSK, m2)
-	_, _ = mldsa.Verify(pk.mlPK, m2, body[len(msg)+edSigSize:], nil), rand.Reader
+	// Re-signing Ed25519 over mixedPK's PAE while reusing the original ML-DSA-65 signature must fail.
+	m2Mixed := pae.Encode(mixedPK.edPK, mixedPK.mlPKRaw, headerBytes, msg, gotFooter, implicit)
+	forgedEdSig := ed25519.Sign(otherSK.edSK, m2Mixed)
+	forgedBody := append([]byte(nil), body...)
+	copy(forgedBody[len(msg):len(msg)+edSigSize], forgedEdSig)
+	forgedTok := tokenfmt.Format(Header, forgedBody, gotFooter)
+	if _, _, err := mixedPK.Verify(forgedTok, implicit); !errors.Is(err, errs.ErrInvalidSignature) {
+		t.Fatalf("forged swapped-PK token = %v, want ErrInvalidSignature", err)
+	}
 }
 
 func TestHybridKeySerializationIDsAndClear(t *testing.T) {

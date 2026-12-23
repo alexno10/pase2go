@@ -17,22 +17,22 @@ import (
 
 func TestSealSuitesAndTypedKeys(t *testing.T) {
 	suites := []struct {
-		name       string
-		suite      Suite
-		sealPrefix string
-		pidPrefix  string
+		name         string
+		suite        Suite
+		sealV4Prefix string
+		pidPrefix    string
 	}{
 		{
-			name:       "X25519+ML-KEM-768",
-			suite:      SuiteX25519MLKEM768,
-			sealPrefix: X25519MLKEM768SealHeader,
-			pidPrefix:  X25519MLKEM768PIDHeader,
+			name:         "X25519+ML-KEM-768",
+			suite:        SuiteX25519MLKEM768,
+			sealV4Prefix: X25519MLKEM768SealV4Header,
+			pidPrefix:    X25519MLKEM768PIDHeader,
 		},
 		{
-			name:       "ML-KEM-1024",
-			suite:      SuiteMLKEM1024,
-			sealPrefix: MLKEM1024SealHeader,
-			pidPrefix:  MLKEM1024PIDHeader,
+			name:         "ML-KEM-1024",
+			suite:        SuiteMLKEM1024,
+			sealV4Prefix: MLKEM1024SealV4Header,
+			pidPrefix:    MLKEM1024PIDHeader,
 		},
 	}
 
@@ -82,7 +82,7 @@ func TestSealSuitesAndTypedKeys(t *testing.T) {
 			// v4.SymmetricKey seal/unseal
 			k4 := v4.NewSymmetricKey()
 			s4, err := SealV4(k4, decPK)
-			if err != nil || !strings.HasPrefix(s4, sc.sealPrefix) {
+			if err != nil || !strings.HasPrefix(s4, sc.sealV4Prefix) {
 				t.Fatalf("SealV4: %q, %v", s4, err)
 			}
 			u4, err := UnsealV4(s4, decSK)
@@ -119,9 +119,9 @@ func TestSealSuitesAndTypedKeys(t *testing.T) {
 			}
 
 			// Tampered ciphertext must fail with ErrInvalidMAC
-			rawCT, _ := decodePayload(s4, sc.sealPrefix)
+			rawCT, _ := decodePayload(s4, sc.sealV4Prefix)
 			rawCT[len(rawCT)-1] ^= 0x01
-			tampered := sc.sealPrefix + encoding.Encode(rawCT)
+			tampered := sc.sealV4Prefix + encoding.Encode(rawCT)
 			if _, err := UnsealV4(tampered, decSK); !errors.Is(err, errs.ErrInvalidMAC) {
 				t.Fatalf("tampered unseal = %v, want ErrInvalidMAC", err)
 			}

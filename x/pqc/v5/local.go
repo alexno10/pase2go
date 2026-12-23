@@ -10,10 +10,12 @@ import (
 	"crypto/rand"
 	"crypto/sha512"
 	"fmt"
+	"unsafe"
 
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
 	"github.com/alexno10/pase2go/internal/pae"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 )
 
 // LocalHeader is the draft PASETO v5.local token header prefix.
@@ -34,31 +36,56 @@ var localHeaderBytes = []byte(LocalHeader)
 // Encrypt encrypts payload with key, optional footer, and optional implicit
 // assertion into a draft v5.local token string.
 func Encrypt(key SymmetricKey, payload, footer, implicit []byte) (string, error) {
-	if len(key.material) != SymmetricKeySize {
+	var rawKey [SymmetricKeySize]byte
+	if !key.copyBytes(&rawKey) {
 		return "", fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
+	defer encoding.ZeroBytes(rawKey[:])
+
 	var nonce [localNonceSize]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", fmt.Errorf("v5: generate nonce: %w", err)
 	}
-	return encryptWithNonce(key, payload, footer, implicit, nonce[:])
+	return encryptRawWithNonce(rawKey[:], payload, footer, implicit, nonce[:])
 }
 
 func encryptWithNonce(key SymmetricKey, payload, footer, implicit, nonce []byte) (string, error) {
-	if len(key.material) != SymmetricKeySize {
+	var rawKey [SymmetricKeySize]byte
+	if !key.copyBytes(&rawKey) {
 		return "", fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
+	defer encoding.ZeroBytes(rawKey[:])
+	return encryptRawWithNonce(rawKey[:], payload, footer, implicit, nonce)
+}
+
+func deriveHKDFSubkey(prk []byte, prefix string, nonce []byte) ([]byte, error) {
+	var infoBuf [len(infoAuthPrefix) + localNonceSize]byte
+	n := copy(infoBuf[:], prefix)
+	n += copy(infoBuf[n:], nonce)
+	// infoStr does not escape hkdf.Expand; avoids heap string allocation.
+	infoStr := unsafe.String(&infoBuf[0], n)
+	return hkdf.Expand(sha512.New384, prk, infoStr, splitKeySize)
+}
+
+func encryptRawWithNonce(rawKey, payload, footer, implicit, nonce []byte) (string, error) {
 	if len(nonce) != localNonceSize {
 		return "", fmt.Errorf("%w: nonce must be %d bytes", errs.ErrInvalidToken, localNonceSize)
 	}
 
-	encTmp, err := hkdf.Key(sha512.New384, key.material, nil, infoEncryptPrefix+string(nonce), splitKeySize)
+	// Single HKDF-Extract reused across both Expand calls (equivalent to two hkdf.Key calls).
+	prk, err := hkdf.Extract(sha512.New384, rawKey, nil)
+	if err != nil {
+		return "", fmt.Errorf("v5: hkdf extract: %w", err)
+	}
+	defer encoding.ZeroBytes(prk)
+
+	encTmp, err := deriveHKDFSubkey(prk, infoEncryptPrefix, nonce)
 	if err != nil {
 		return "", fmt.Errorf("v5: hkdf enc key: %w", err)
 	}
 	defer encoding.ZeroBytes(encTmp)
 
-	authKey, err := hkdf.Key(sha512.New384, key.material, nil, infoAuthPrefix+string(nonce), splitKeySize)
+	authKey, err := deriveHKDFSubkey(prk, infoAuthPrefix, nonce)
 	if err != nil {
 		return "", fmt.Errorf("v5: hkdf auth key: %w", err)
 	}
@@ -88,7 +115,7 @@ func encryptWithNonce(key SymmetricKey, payload, footer, implicit, nonce []byte)
 	}
 	copy(body[localNonceSize+len(payload):], tag[:])
 
-	return formatToken(LocalHeader, body, footer), nil
+	return tokenfmt.Format(LocalHeader, body, footer), nil
 }
 
 // Decrypt authenticates and decrypts a draft v5.local token.
@@ -103,11 +130,13 @@ func DecryptWithExpectedFooter(key SymmetricKey, token string, expectedFooter, i
 }
 
 func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, checkFooter bool, implicit []byte) (payload, footer []byte, err error) {
-	if len(key.material) != SymmetricKeySize {
+	var rawKey [SymmetricKeySize]byte
+	if !key.copyBytes(&rawKey) {
 		return nil, nil, fmt.Errorf("%w: uninitialized symmetric key", errs.ErrInvalidKey)
 	}
+	defer encoding.ZeroBytes(rawKey[:])
 
-	body, footer, err := splitToken(token, LocalHeader)
+	body, footer, err := tokenfmt.Split(token, LocalHeader)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -122,7 +151,13 @@ func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, chec
 	ciphertext := body[localNonceSize : len(body)-localTagSize]
 	tag := body[len(body)-localTagSize:]
 
-	authKey, err := hkdf.Key(sha512.New384, key.material, nil, infoAuthPrefix+string(nonce), splitKeySize)
+	prk, err := hkdf.Extract(sha512.New384, rawKey[:], nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("v5: hkdf extract: %w", err)
+	}
+	defer encoding.ZeroBytes(prk)
+
+	authKey, err := deriveHKDFSubkey(prk, infoAuthPrefix, nonce)
 	if err != nil {
 		return nil, nil, fmt.Errorf("v5: hkdf auth key: %w", err)
 	}
@@ -136,7 +171,7 @@ func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, chec
 		return nil, nil, errs.ErrInvalidMAC
 	}
 
-	encTmp, err := hkdf.Key(sha512.New384, key.material, nil, infoEncryptPrefix+string(nonce), splitKeySize)
+	encTmp, err := deriveHKDFSubkey(prk, infoEncryptPrefix, nonce)
 	if err != nil {
 		return nil, nil, fmt.Errorf("v5: hkdf enc key: %w", err)
 	}
@@ -147,7 +182,7 @@ func decryptInternal(key SymmetricKey, token string, expectedFooter []byte, chec
 		return nil, nil, fmt.Errorf("v5: aes init: %w", err)
 	}
 	cipher.NewCTR(block, encTmp[aesKeySize:splitKeySize]).XORKeyStream(ciphertext, ciphertext)
-	return ciphertext, footer, nil
+	return ciphertext[:len(ciphertext):len(ciphertext)], footer, nil
 }
 
 func computeLocalMAC(authKey, nonce, ciphertext, footer, implicit []byte, dst *[localTagSize]byte) error {

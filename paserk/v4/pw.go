@@ -27,10 +27,13 @@ const (
 	pwTagSize    = 32
 	pwOverhead   = pwSaltSize + pwParamsSize + pwNonceSize + pwTagSize // 88 bytes
 
-	// DefaultMaxMemory bounds Argon2id memory during unwrapping (1 GiB).
+	// DefaultMaxMemory bounds Argon2id unwrap memory (1 GiB for SensitivePasswordOptions).
+	// For untrusted network endpoints, prefer InteractivePasswordLimits().
 	DefaultMaxMemory uint64 = 1024 * 1024 * 1024
 	// DefaultMaxTime bounds Argon2id iterations during unwrapping.
-	DefaultMaxTime uint32 = 100
+	DefaultMaxTime uint32 = 10
+	// DefaultMaxParallelism bounds Argon2id threads/goroutines during unwrapping.
+	DefaultMaxParallelism uint32 = 4
 )
 
 // PasswordOptions configures Argon2id parameters for k4.local-pw and k4.secret-pw.
@@ -43,10 +46,12 @@ type PasswordOptions struct {
 }
 
 // PasswordLimits caps the maximum Argon2id cost accepted when unwrapping a
-// password-wrapped key from potentially untrusted input.
+// password-wrapped key from potentially untrusted input. Any zero field falls
+// back to the corresponding DefaultPasswordLimits() bound.
 type PasswordLimits struct {
-	MaxMemory uint64
-	MaxTime   uint32
+	MaxMemory      uint64
+	MaxTime        uint32
+	MaxParallelism uint32
 }
 
 // DefaultPasswordOptions returns interactive-strength Argon2id parameters
@@ -89,9 +94,34 @@ func SensitivePasswordOptions() PasswordOptions {
 // UnwrapLocalPW and UnwrapSecretPW.
 func DefaultPasswordLimits() PasswordLimits {
 	return PasswordLimits{
-		MaxMemory: DefaultMaxMemory,
-		MaxTime:   DefaultMaxTime,
+		MaxMemory:      DefaultMaxMemory,
+		MaxTime:        DefaultMaxTime,
+		MaxParallelism: DefaultMaxParallelism,
 	}
+}
+
+// InteractivePasswordLimits returns stricter DoS-resistant Argon2id unwrap
+// bounds (256 MiB, 4 iterations, parallelism 2) suitable for network services.
+func InteractivePasswordLimits() PasswordLimits {
+	return PasswordLimits{
+		MaxMemory:      256 * 1024 * 1024,
+		MaxTime:        4,
+		MaxParallelism: 2,
+	}
+}
+
+func normalizePasswordLimits(limits PasswordLimits) PasswordLimits {
+	def := DefaultPasswordLimits()
+	if limits.MaxMemory == 0 {
+		limits.MaxMemory = def.MaxMemory
+	}
+	if limits.MaxTime == 0 {
+		limits.MaxTime = def.MaxTime
+	}
+	if limits.MaxParallelism == 0 {
+		limits.MaxParallelism = def.MaxParallelism
+	}
+	return limits
 }
 
 // WrapLocalPW wraps key with password using Argon2id and XChaCha20 (k4.local-pw).
@@ -111,8 +141,9 @@ func UnwrapLocalPW(s string, password []byte) (v4.SymmetricKey, error) {
 }
 
 // UnwrapLocalPWWithLimits unwraps a k4.local-pw string while enforcing limits on Argon2id parameters.
+// Any zero field in limits defaults to DefaultPasswordLimits().
 func UnwrapLocalPWWithLimits(s string, password []byte, limits PasswordLimits) (v4.SymmetricKey, error) {
-	ptk, err := unwrapPW(LocalPWHeader, s, password, v4.SymmetricKeySize, limits)
+	ptk, err := unwrapPW(LocalPWHeader, s, password, v4.SymmetricKeySize, normalizePasswordLimits(limits))
 	if err != nil {
 		return v4.SymmetricKey{}, err
 	}
@@ -137,8 +168,9 @@ func UnwrapSecretPW(s string, password []byte) (v4.SecretKey, error) {
 }
 
 // UnwrapSecretPWWithLimits unwraps a k4.secret-pw string while enforcing limits on Argon2id parameters.
+// Any zero field in limits defaults to DefaultPasswordLimits().
 func UnwrapSecretPWWithLimits(s string, password []byte, limits PasswordLimits) (v4.SecretKey, error) {
-	ptk, err := unwrapPW(SecretPWHeader, s, password, v4.SecretKeySize, limits)
+	ptk, err := unwrapPW(SecretPWHeader, s, password, v4.SecretKeySize, normalizePasswordLimits(limits))
 	if err != nil {
 		return v4.SecretKey{}, err
 	}
@@ -147,22 +179,29 @@ func UnwrapSecretPWWithLimits(s string, password []byte, limits PasswordLimits) 
 }
 
 func validatePasswordOptions(opts PasswordOptions, limits PasswordLimits) (uint32, error) {
+	return validatePasswordOptionsWithErr(opts, limits, errs.ErrInvalidToken)
+}
+
+func validatePasswordOptionsWithErr(opts PasswordOptions, limits PasswordLimits, baseErr error) (uint32, error) {
 	if opts.Parallelism < 1 || opts.Parallelism > 255 {
-		return 0, fmt.Errorf("%w: invalid argon2 parallelism", errs.ErrInvalidToken)
+		return 0, fmt.Errorf("%w: invalid argon2 parallelism", baseErr)
+	}
+	if limits.MaxParallelism > 0 && opts.Parallelism > limits.MaxParallelism {
+		return 0, fmt.Errorf("%w: argon2 parallelism exceeds limit", baseErr)
 	}
 	if opts.Time < 1 || (limits.MaxTime > 0 && opts.Time > limits.MaxTime) {
-		return 0, fmt.Errorf("%w: invalid argon2 time cost", errs.ErrInvalidToken)
+		return 0, fmt.Errorf("%w: invalid argon2 time cost", baseErr)
 	}
 	minMem := uint64(8) * 1024 * uint64(opts.Parallelism)
 	if opts.Memory < minMem || opts.Memory%1024 != 0 {
-		return 0, fmt.Errorf("%w: invalid argon2 memory cost", errs.ErrInvalidToken)
+		return 0, fmt.Errorf("%w: invalid argon2 memory cost", baseErr)
 	}
 	if limits.MaxMemory > 0 && opts.Memory > limits.MaxMemory {
-		return 0, fmt.Errorf("%w: argon2 memory cost exceeds limit", errs.ErrInvalidToken)
+		return 0, fmt.Errorf("%w: argon2 memory cost exceeds limit", baseErr)
 	}
 	memKiB := opts.Memory / 1024
 	if memKiB > math.MaxUint32 {
-		return 0, fmt.Errorf("%w: argon2 memory cost overflow", errs.ErrInvalidToken)
+		return 0, fmt.Errorf("%w: argon2 memory cost overflow", baseErr)
 	}
 	return uint32(memKiB), nil
 }
@@ -171,7 +210,7 @@ func wrapPW(header string, ptk, password []byte, opts PasswordOptions) (string, 
 	if opts == (PasswordOptions{}) {
 		opts = DefaultPasswordOptions()
 	}
-	memKiB, err := validatePasswordOptions(opts, PasswordLimits{})
+	memKiB, err := validatePasswordOptionsWithErr(opts, PasswordLimits{}, errs.ErrInvalidOptions)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +272,7 @@ func unwrapPW(header, s string, password []byte, expectedKeyLen int, limits Pass
 		Time:        binary.BigEndian.Uint32(raw[24:28]),
 		Parallelism: binary.BigEndian.Uint32(raw[28:32]),
 	}
-	memKiB, err := validatePasswordOptions(opts, limits)
+	memKiB, err := validatePasswordOptionsWithErr(opts, limits, errs.ErrInvalidToken)
 	if err != nil {
 		return nil, err
 	}

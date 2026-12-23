@@ -4,10 +4,10 @@ package paserk
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/alexno10/pase2go/internal/encoding"
 	"github.com/alexno10/pase2go/internal/errs"
+	"github.com/alexno10/pase2go/internal/tokenfmt"
 	v4 "github.com/alexno10/pase2go/v4"
 )
 
@@ -77,20 +77,5 @@ func DecodeSecret(s string) (v4.SecretKey, error) {
 }
 
 func decodeWithHeader(s, expectedHeader string, expectedLen int) ([]byte, error) {
-	if !strings.HasPrefix(s, expectedHeader) {
-		return nil, errs.ErrInvalidHeader
-	}
-	payload := s[len(expectedHeader):]
-	if payload == "" || strings.IndexByte(payload, '.') >= 0 {
-		return nil, errs.ErrInvalidToken
-	}
-	raw, err := encoding.Decode(payload)
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) != expectedLen {
-		encoding.ZeroBytes(raw)
-		return nil, fmt.Errorf("%w: unexpected decoded key length", errs.ErrInvalidKey)
-	}
-	return raw, nil
+	return tokenfmt.DecodeKeyPayload(s, expectedHeader, expectedLen)
 }

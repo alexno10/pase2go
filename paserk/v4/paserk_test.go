@@ -169,12 +169,12 @@ func TestPasswordLimitsAndOptionValidation(t *testing.T) {
 	}
 
 	// Strict memory cap should reject before running Argon2.
-	if _, err := UnwrapLocalPWWithLimits(wrapped, []byte("secret"), PasswordLimits{MaxMemory: 32 * 1024, MaxTime: 10}); err == nil {
+	if _, err := UnwrapLocalPWWithLimits(wrapped, []byte("secret"), PasswordLimits{MaxMemory: 32 * 1024, MaxTime: 10, MaxParallelism: 2}); err == nil {
 		t.Fatal("expected PasswordLimits MaxMemory failure")
 	}
-	// Strict time cap should reject.
-	if _, err := UnwrapLocalPWWithLimits(wrapped, []byte("secret"), PasswordLimits{MaxMemory: 128 * 1024, MaxTime: 0}); err != nil {
-		// Note: MaxTime == 0 means unlimited in validatePasswordOptions; test MaxTime == 1 vs wrapped with Time: 2!
+	// Strict parallelism cap should reject before running Argon2.
+	if _, err := UnwrapLocalPWWithLimits(wrapped, []byte("secret"), PasswordLimits{MaxMemory: 128 * 1024, MaxTime: 10, MaxParallelism: 1}); err == nil {
+		t.Fatal("expected PasswordLimits MaxParallelism failure")
 	}
 
 	wrappedT2, err := WrapSecretPW(sk, []byte("secret"), PasswordOptions{Memory: 64 * 1024, Time: 2, Parallelism: 1})
@@ -257,5 +257,5 @@ func TestUninitializedKeyErrorsPASERK(t *testing.T) {
 	}
 }
 
-func errOnly(_ string, err error) error          { return err }
-func errOnly2[T any](_ T, err error) error       { return err }
+func errOnly(_ string, err error) error    { return err }
+func errOnly2[T any](_ T, err error) error { return err }

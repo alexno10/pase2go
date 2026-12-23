@@ -19,35 +19,49 @@ const (
 
 const idDigestSize = 33 // 264 bits -> 44 base64url chars
 
-// LocalID computes the k4.lid identifier for key.
+// LocalID computes the k4.lid identifier for key without allocating an immutable
+// heap string containing the plaintext secret key.
 func LocalID(key v4.SymmetricKey) (string, error) {
-	serialized, err := EncodeLocal(key)
-	if err != nil {
-		return "", err
+	raw := key.ExportBytes()
+	if len(raw) != v4.SymmetricKeySize {
+		return "", fmt.Errorf("%w: symmetric key must be %d bytes", errs.ErrInvalidKey, v4.SymmetricKeySize)
 	}
-	return computeID(LIDHeader, serialized)
+	defer encoding.ZeroBytes(raw)
+
+	var encBuf [43]byte // EncodedLen(32) == 43
+	defer encoding.ZeroBytes(encBuf[:])
+	enc := encoding.EncodeToBuf(encBuf[:], raw)
+	return computeIDParts(LIDHeader, []byte(LocalHeader), enc)
 }
 
 // PublicID computes the k4.pid identifier for key.
 func PublicID(key v4.PublicKey) (string, error) {
-	serialized, err := EncodePublic(key)
-	if err != nil {
-		return "", err
+	raw := key.ExportBytes()
+	if len(raw) != v4.PublicKeySize {
+		return "", fmt.Errorf("%w: public key must be %d bytes", errs.ErrInvalidKey, v4.PublicKeySize)
 	}
-	return computeID(PIDHeader, serialized)
+	var encBuf [43]byte
+	enc := encoding.EncodeToBuf(encBuf[:], raw)
+	return computeIDParts(PIDHeader, []byte(PublicHeader), enc)
 }
 
-// SecretID computes the k4.sid identifier for key.
+// SecretID computes the k4.sid identifier for key without allocating an immutable
+// heap string containing the plaintext secret key.
 func SecretID(key v4.SecretKey) (string, error) {
-	serialized, err := EncodeSecret(key)
-	if err != nil {
-		return "", err
+	raw := key.ExportBytes()
+	if len(raw) != v4.SecretKeySize {
+		return "", fmt.Errorf("%w: secret key must be %d bytes", errs.ErrInvalidKey, v4.SecretKeySize)
 	}
-	return computeID(SIDHeader, serialized)
+	defer encoding.ZeroBytes(raw)
+
+	var encBuf [86]byte // EncodedLen(64) == 86
+	defer encoding.ZeroBytes(encBuf[:])
+	enc := encoding.EncodeToBuf(encBuf[:], raw)
+	return computeIDParts(SIDHeader, []byte(SecretHeader), enc)
 }
 
 // LocalIDFromPASERK computes the k4.lid identifier for an encoded local-purpose
-// PASERK string (k4.local, k4.local-wrap.pie, k4.local-pw, or k4.seal).
+// PASERK string (k4.local, k4.local-wrap.*, k4.local-pw, or k4.seal).
 func LocalIDFromPASERK(s string) (string, error) {
 	switch {
 	case strings.HasPrefix(s, LocalHeader):
@@ -56,6 +70,10 @@ func LocalIDFromPASERK(s string) (string, error) {
 		}
 	case strings.HasPrefix(s, LocalWrapPIEHeader):
 		if err := validateEncodedLen(s, LocalWrapPIEHeader, pieOverhead+v4.SymmetricKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, LocalWrapPrefix):
+		if _, _, err := parseCustomWrapString(s, LocalWrapPrefix); err != nil {
 			return "", err
 		}
 	case strings.HasPrefix(s, LocalPWHeader):
@@ -84,7 +102,7 @@ func PublicIDFromPASERK(s string) (string, error) {
 }
 
 // SecretIDFromPASERK computes the k4.sid identifier for an encoded secret-purpose
-// PASERK string (k4.secret, k4.secret-wrap.pie, or k4.secret-pw).
+// PASERK string (k4.secret, k4.secret-wrap.*, or k4.secret-pw).
 func SecretIDFromPASERK(s string) (string, error) {
 	switch {
 	case strings.HasPrefix(s, SecretHeader):
@@ -93,6 +111,10 @@ func SecretIDFromPASERK(s string) (string, error) {
 		}
 	case strings.HasPrefix(s, SecretWrapPIEHeader):
 		if err := validateEncodedLen(s, SecretWrapPIEHeader, pieOverhead+v4.SecretKeySize); err != nil {
+			return "", err
+		}
+	case strings.HasPrefix(s, SecretWrapPrefix):
+		if _, _, err := parseCustomWrapString(s, SecretWrapPrefix); err != nil {
 			return "", err
 		}
 	case strings.HasPrefix(s, SecretPWHeader):
@@ -115,12 +137,18 @@ func validateEncodedLen(s, header string, wantLen int) error {
 }
 
 func computeID(idHeader, paserkString string) (string, error) {
+	return computeIDParts(idHeader, []byte(paserkString))
+}
+
+func computeIDParts(idHeader string, parts ...[]byte) (string, error) {
 	h, err := blake2b.New(idDigestSize, nil)
 	if err != nil {
 		return "", fmt.Errorf("paserk: blake2b init: %w", err)
 	}
 	_, _ = h.Write([]byte(idHeader))
-	_, _ = h.Write([]byte(paserkString))
+	for _, p := range parts {
+		_, _ = h.Write(p)
+	}
 	var digest [idDigestSize]byte
 	h.Sum(digest[:0])
 	return idHeader + encoding.Encode(digest[:]), nil

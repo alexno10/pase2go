@@ -235,14 +235,45 @@ func feIsZero(a fe) bool {
 	return feEqual(a, fe{})
 }
 
-// ed25519YFromBytes decodes the 255-bit little-endian y-coordinate of an Ed25519
-// public key, validating in constant time that y < 2^255 - 19.
-func ed25519YFromBytes(b []byte) (fe, bool) {
+// lowOrderX25519U lists all canonical non-identity Curve25519 Montgomery
+// u-coordinates of low-order torsion points (orders 2, 4, and 8).
+var lowOrderX25519U = [4][32]byte{
+	// u = 0 (order 2, corresponds to Ed25519 (0, -1))
+	{},
+	// u = 1 (order 4, corresponds to Ed25519 (±sqrt(-1), 0))
+	{1},
+	// order 8 (little-endian canonical u-coordinates)
+	{
+		0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae,
+		0x16, 0x56, 0xe3, 0xfa, 0xf1, 0x9f, 0xc4, 0x6a,
+		0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32, 0xb1, 0xfd,
+		0x86, 0x62, 0x05, 0x16, 0x5f, 0x49, 0xb8, 0x00,
+	},
+	{
+		0x5f, 0x9c, 0x95, 0xbc, 0xa3, 0x50, 0x8c, 0x24,
+		0xb1, 0xd0, 0xb1, 0x55, 0x9c, 0x83, 0xef, 0x5b,
+		0x04, 0x44, 0x5c, 0xc4, 0x58, 0x1c, 0x8e, 0x86,
+		0xd8, 0x22, 0x4e, 0xdd, 0xd0, 0x9f, 0x11, 0x57,
+	},
+}
+
+func isLowOrderX25519(u [32]byte) bool {
+	var hit int
+	for i := range lowOrderX25519U {
+		hit |= subtle.ConstantTimeCompare(u[:], lowOrderX25519U[i][:])
+	}
+	return hit == 1
+}
+
+// ed25519YFromBytes decodes the 255-bit little-endian y-coordinate and x sign bit
+// of an Ed25519 public key, validating in constant time that y < 2^255 - 19.
+func ed25519YFromBytes(b []byte) (fe, byte, bool) {
 	if len(b) != v4.PublicKeySize {
-		return fe{}, false
+		return fe{}, 0, false
 	}
 	var buf [32]byte
 	copy(buf[:], b)
+	signBit := (buf[31] >> 7) & 1
 	buf[31] &= 0x7f // clear x sign bit
 
 	w0 := binary.LittleEndian.Uint64(buf[0:8])
@@ -264,7 +295,7 @@ func ed25519YFromBytes(b []byte) (fe, bool) {
 	c = (y[2] + c) >> 51
 	c = (y[3] + c) >> 51
 	c = (y[4] + c) >> 51
-	return y, subtle.ConstantTimeEq(int32(c), 0) == 1
+	return y, signBit, subtle.ConstantTimeEq(int32(c), 0) == 1
 }
 
 func isValidEd25519Point(y fe) bool {
@@ -273,13 +304,13 @@ func isValidEd25519Point(y fe) bool {
 		return false // identity point (0, 1) has pole at 1 - y = 0
 	}
 	y2 := feSquare(y)
-	u := feSub(y2, one)                    // u = y^2 - 1
-	v := feAdd(feMul(edwardsD, y2), one)   // v = d*y^2 + 1
-	v3 := feMul(feSquare(v), v)            // v^3
-	v7 := feMul(feSquare(v3), v)           // v^7
-	uv3 := feMul(u, v3)                    // u * v^3
-	uv7 := feMul(u, v7)                    // u * v^7
-	x := feMul(uv3, fePow22523(uv7))       // candidate sqrt(u/v)
+	u := feSub(y2, one)                  // u = y^2 - 1
+	v := feAdd(feMul(edwardsD, y2), one) // v = d*y^2 + 1
+	v3 := feMul(feSquare(v), v)          // v^3
+	v7 := feMul(feSquare(v3), v)         // v^7
+	uv3 := feMul(u, v3)                  // u * v^3
+	uv7 := feMul(u, v7)                  // u * v^7
+	x := feMul(uv3, fePow22523(uv7))     // candidate sqrt(u/v)
 	vx2 := feMul(v, feSquare(x))
 	negU := feSub(fe{}, u)
 
@@ -290,16 +321,27 @@ func isValidEd25519Point(y fe) bool {
 
 // ed25519PubToX25519 maps an Ed25519 public key to its birationally-equivalent
 // X25519 Montgomery u-coordinate: u = (1 + y) / (1 - y) mod (2^255 - 19).
+// It rejects non-canonical encodings (including x == 0 with signBit == 1),
+// off-curve points, the identity point, and all low-order torsion points.
 func ed25519PubToX25519(pk []byte) ([32]byte, error) {
-	y, canonical := ed25519YFromBytes(pk)
+	y, signBit, canonical := ed25519YFromBytes(pk)
 	if !canonical || !isValidEd25519Point(y) {
 		return [32]byte{}, fmt.Errorf("%w: invalid Ed25519 public key for X25519 conversion", errs.ErrInvalidKey)
 	}
 	one := feOne()
+	// RFC 8032 Section 5.1.3: x == 0 (which happens when y == -1 mod p, i.e. 1+y == 0)
+	// with signBit == 1 is non-canonical.
 	num := feAdd(one, y)
+	if feIsZero(num) && signBit != 0 {
+		return [32]byte{}, fmt.Errorf("%w: non-canonical Ed25519 point encoding", errs.ErrInvalidKey)
+	}
 	den := feSub(one, y)
 	u := feMul(num, feInvert(den))
-	return feBytes(u), nil
+	uBytes := feBytes(u)
+	if isLowOrderX25519(uBytes) {
+		return [32]byte{}, fmt.Errorf("%w: low-order Ed25519 public key rejected", errs.ErrInvalidKey)
+	}
+	return uBytes, nil
 }
 
 // ed25519PrivToX25519 derives the clamped X25519 scalar from a 64-byte Ed25519 private key.

@@ -17,6 +17,10 @@ var (
 	ErrTokenNotValidYet = errs.ErrTokenNotValidYet
 	ErrRuleFailed       = errs.ErrRuleFailed
 	ErrInvalidKey       = errs.ErrInvalidKey
+	ErrClaimNotFound    = errs.ErrClaimNotFound
+	ErrInvalidOptions   = errs.ErrInvalidOptions
+	ErrTokenTooLarge    = errs.ErrTokenTooLarge
+	ErrKeyNotFound      = errs.ErrKeyNotFound
 )
 
 // RuleError describes why a validation Rule rejected a Token.

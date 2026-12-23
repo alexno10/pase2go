@@ -22,4 +22,12 @@ var (
 	ErrRuleFailed = errors.New("pase2go: validation rule failed")
 	// ErrInvalidKey indicates key material is missing, malformed, or of the wrong size or type.
 	ErrInvalidKey = errors.New("pase2go: invalid key")
+	// ErrClaimNotFound indicates a requested claim is not present in the token.
+	ErrClaimNotFound = errors.New("pase2go: claim not found")
+	// ErrInvalidOptions indicates caller-supplied configuration options are invalid.
+	ErrInvalidOptions = errors.New("pase2go: invalid options")
+	// ErrTokenTooLarge indicates a token exceeds the configured maximum byte length.
+	ErrTokenTooLarge = errors.New("pase2go: token too large")
+	// ErrKeyNotFound indicates a key resolver or keyring could not locate a matching key.
+	ErrKeyNotFound = errors.New("pase2go: key not found")
 )
